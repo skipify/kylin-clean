@@ -281,10 +281,10 @@ kylin-cleaner/
 | 僵尸进程 | 「重新扫描」/「全选」/「全不选」/ 每行复选框 /「结束所选进程」 | `zombie_scan` / `zombie_select_all` / `zombie_select_none` / `zombie_toggle` / `zombie_kill_selected` | 三步交互：扫描 → 勾选 → 按选中父进程去重批量 `sigchld <ppid> --execute`；PID 1 与保护进程置灰不可选 |
 | 大文件与垃圾 | 「执行缓存清理」+ 每行「移入回收站」 | `clean_cache_plan` / `file_plan` | 复用体检结果的结构化候选，父目录优先去重；用户目录走 XDG 回收站，系统路径合并为一次 `trash-paths`（旧 Helper 自动降级逐项 `trash-path`）；高风险、保护路径与嵌套子目录跳过 |
 | 不常用软件 | 每行「执行卸载」（保护包置灰） | `package_plan` | Helper `apt-remove <pkg> --execute`，先模拟依赖、备份 dpkg 状态快照 |
-| deb / libc 修复 | 诊断 /「执行修复方案评估」/「重新诊断」 | `diagnose_file` / `deb_fix_plan` | 只读 `apt-get install -s` + ELF DT_VERNEED 诊断，硬红线不替换 libc6 |
+| deb / libc 修复 | 诊断 /「浏览…」选文件 /「执行修复方案评估」/「重新诊断」 | `diagnose_file` / `open_picker` / `deb_fix_plan` | 只读 `apt-get install -s` + ELF DT_VERNEED 诊断，硬红线不替换 libc6；「浏览…」打开内置选择器（目录 + 文件模式） |
 | 启动项管理 | 每行 `Switch` 可逆开关 | `autostart_toggle` | 用户级写/删 `~/.config/autostart/<name>.desktop`（Hidden=true），无需 root |
 | 系统服务 | 运行态 / 自启态双列按钮 | `service_action` | Helper `systemd-{start,stop,enable,disable} <unit> --execute`，变更前保存状态快照 |
-| 文件搬家 | 「执行搬家」+ 拓扑每行「设为目标」 | `migrate_preview` / `migrate_select_target` | Helper `migrate <src> <dst> --execute`，同设备 rename、跨设备 rsync 保留源 |
+| 文件搬家 | 「浏览…」选源 / 选目标 /「执行搬家」+ 拓扑每行「设为目标」 | `open_picker` / `migrate_preview` / `migrate_select_target` | Helper `migrate <src> <dst> --execute`，同设备 rename、跨设备 rsync 保留源；源走目录+文件模式，目标走仅目录模式 |
 | 日志与回滚 | 「刷新日志」「打开回滚中心」「立即回滚」 | `refresh_logs` / `open_rollback_center` / `rollback` | 只读显示审计日志末 30 行；回滚走 `restore-snapshot latest --execute` |
 | 底部状态条 | 「回滚中心」 | `open_rollback_center` | 任意页面进入最近 50 个操作与「立即回滚」 |
 | 关闭窗口 | 窗口关闭按钮（自动） | `on_close_requested` | 自动最小化到任务栏托盘常驻，不提供单独的「托盘」按钮（见 §5.9） |
@@ -316,6 +316,17 @@ kylin-cleaner/
 - **修复**：① core 候选去掉回收站容器与 `/var/log`，只保留用户缓存 / 缩略图 / APT 包缓存；② GUI 新增 `CacheRow` 结构化模型，点击直接复用体检结果，体检未回填时改在后台线程扫描一次；③ 候选按路径长度"父目录优先"去重并过滤回收站前缀、高风险与不存在路径；④ `trash_path` / Helper `trash-path` 明确拒绝"目标位于源路径内部"，两处 `copy_tree` 均跳过符号链接并加 64 层深度 + 20000 条目预算；⑤ 系统路径合并为新白名单动作 `trash-paths`（一次 pkexec、一次快照目录，manifest 逐行仍记 `trash-path` 以支持回滚），旧版 Helper 返回"不在白名单内"时自动降级逐项 `trash-path`；⑥ `perform_batch` 每项执行前把 Loading 文案更新为 `[i/n] 正在执行：…`，长批量不再像卡死。
 - **实测**：同一隔离环境下修复前 25s 未结束且自复制 3367 条目；修复后仅处置 `~/.cache` 一项（`rename` 秒级，13 个条目稳定不增长），回滚中心出现「执行缓存清理 · 执行成功」并显示回收站与 `.trashinfo` 路径；`trash-paths` 批量动作经开发 Helper 验证一次快照完成 2 个路径、rc=0、manifest 可回滚，旧 Helper 降级路径由 GUI 单测覆盖。
 - **注意**：本机 `/var/cache/apt/archives` 不存在，缓存清理只走用户级 XDG 回收站；系统已安装的 Helper 若为旧版，批量动作会自动降级，如需一次授权批量执行可重新 `sudo bash scripts/install_helper.sh`（图形环境用 `pkexec bash /绝对路径/...`）更新。
+
+#### 5.5.3 内置目录选择器（用户：选择目录的地方不要只填路径）
+
+目标机型实测 `zenity` / `kdialog` / `yad` / `xdg-desktop-portal` 均未安装，因此不依赖任何外部对话框，用 Slint 弹窗 + Rust 只读遍历目录自实现：
+
+- **入口**：三处 `LineEdit` 旁增加「浏览…」按钮 —— deb/libc 修复的 ELF/deb 路径、文件搬家的源路径、文件搬家的目标挂载；原手动输入仍保留（选择器内也有「直接输入绝对路径后回车跳转」的输入框）。
+- **模式**：`migrate-source` 与 `diag-input` 为「目录 + 文件」模式（点文件即选中回填），`migrate-target` 为「仅目录」模式；均由 `open_picker(string)` 的目标参数决定标题与起始目录（沿用输入框已有值，文件取其父目录，否则回落 `$HOME`）。
+- **交互**：`↑ 上级`、快捷入口（主目录 / 根目录 / `/media` / `/mnt` / `/data` 与体检扫到的挂载点，最多 8 个）、点击文件夹进入、点击文件选中、「选择当前目录」、取消/关闭；`picker-go/up/enter/choose_current` 回调由 `picker.rs` 在 UI 线程处理，状态存 `thread_local`。
+- **安全与性能**：只做 `read_dir` + `metadata`，绝不写文件；目录在前按名称排序，最多 400 项并提示截断；不可读目录给出中文提示而非崩溃；`is_dir()` 跟随符号链接以便进入 `/bin → /usr/bin` 类链接。选择结果仅回填对应输入框，附 Toast 与状态条提示，不触发任何执行动作。
+- **主题与布局**：色值全部走 `AppTheme`，亮暗双主题实测清晰；列表用独立 `Rectangle` + `ScrollView { width: 100%; height: 100% }` 容器，避免 `InfoBox` 内 `VerticalLayout` 的 `alignment: start` 导致 `ScrollView` 无法撑满、只显示 1–2 行。
+- **核验**：`KYLIN_CLEANER_PICKER=<目标>` 直接打开弹窗、`KYLIN_CLEANER_PICKER_TEST=<目录>` 走「打开 → 跳转 → 选择当前目录」链路（Wayland 会话下 xdotool 无法操作原生窗口）；`picker::tests` 覆盖排序/仅目录/上限、起始目录回落、不可读目录提示。
 
 ### 5.6 视觉规范与国产桌面主题适配
 - **Slint 样式机制**：UI 在 `.slint` 中以声明式语法描述，由 Slint 编译器编译为原生码；使用 `Palette` / 全局样式属性与 `Fluent`（默认）/ `Material` 风格，通过 `set-theme(bool)` 统一回调同步自定义颜色令牌（`AppTheme`）与标准控件 `Palette.color-scheme`，实现亮暗主题切换，无需依赖 GTK 版本。视觉上**与 UKUI/DDE 保持协调但不强绑系统控件**——这正是"漂亮"相对 GTK3 的优势。

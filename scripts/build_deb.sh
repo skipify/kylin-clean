@@ -53,6 +53,10 @@ KylinCleaner 0.1.0
     执行结果写入 /var/log/kylin-cleaner/audit.log（用户级审计在
     $HOME/.local/share/kylin-cleaner/audit.log），快照与 manifest 在
     /var/backups/kylin-cleaner/<ts>/。
+目录选择：需要填路径的入口（deb/libc 诊断、文件搬家源路径与目标挂载）均带「浏览…」按钮，
+    打开内置目录选择器：上级、主目录/根目录/挂载点快捷入口、点击文件夹进入、
+    点击文件即选中、也可直接输入路径回车跳转。仅只读浏览目录，不做任何修改；
+    本机无 zenity/kdialog/portal，故不依赖外部对话框，亮暗主题均适配。
 僵尸进程交互：①「重新扫描」→ ② 勾选（全选 / 全不选 / 逐行复选框）→ ③「结束所选进程」。
     结束所选会按父进程去重批量发送 SIGCHLD 促其 waitpid() 回收僵尸；
     僵尸本身无法直接 kill，PID 1 与 KYSEC 保护进程自动置灰不可选。
@@ -62,7 +66,9 @@ KylinCleaner 0.1.0
 调试：KYLIN_CLEANER_PAGE=<页面id> 可直达指定模块（如 memory / files / migrate / logs）；
     KYLIN_CLEANER_ROLLBACK=1 打开回滚中心、KYLIN_CLEANER_FILL_OPS=N 填充演示记录、
     KYLIN_CLEANER_EXEC=1 触发一次安全只读执行、=memory 触发内存释放、
-    =zombie 触发「全选 → 结束所选进程」批量链、=cache 触发缓存清理批量链，
+    =zombie 触发「全选 → 结束所选进程」批量链、=cache 触发缓存清理批量链、
+    KYLIN_CLEANER_PICKER=<目标> 直接打开目录选择器、
+    KYLIN_CLEANER_PICKER_TEST=<目录> 核验「打开 → 跳转 → 选择当前目录」回填链，
     均仅用于自动化截图核验与性能基准。
 从源码运行：未安装本 deb 时，GUI 会自动发现与自身同目录的构建产物
     kylin-cleaner-helper，并经 pkexec 提权：点击内存释放等受控操作后弹出

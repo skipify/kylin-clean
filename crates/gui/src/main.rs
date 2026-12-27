@@ -6,6 +6,7 @@
 mod executor;
 mod ipc;
 mod oplog;
+mod picker;
 mod tray;
 
 slint::include_modules!();
@@ -868,6 +869,51 @@ fn main() -> Result<(), slint::PlatformError> {
                 ExecKind::Helper { action: "restore-snapshot", args: vec!["latest".into()] }));
         }
     });
+
+    // ===== 内置目录选择器：三个「浏览…」入口共用的只读浏览弹窗 =====
+    let w = weak.clone();
+    ui.on_open_picker(move |target| {
+        if let Some(ui) = w.upgrade() { picker::open(&ui, target.as_ref()); }
+    });
+
+    let w = weak.clone();
+    ui.on_close_picker(move || {
+        if let Some(ui) = w.upgrade() { picker::close(&ui); }
+    });
+
+    let w = weak.clone();
+    ui.on_picker_go(move |path| {
+        if let Some(ui) = w.upgrade() { picker::go(&ui, path.as_ref()); }
+    });
+
+    let w = weak.clone();
+    ui.on_picker_up(move || {
+        if let Some(ui) = w.upgrade() { picker::up(&ui); }
+    });
+
+    let w = weak.clone();
+    ui.on_picker_enter(move |idx| {
+        if let Some(ui) = w.upgrade() { picker::enter(&ui, idx); }
+    });
+
+    let w = weak.clone();
+    ui.on_picker_choose_current(move || {
+        if let Some(ui) = w.upgrade() { picker::choose_current(&ui); }
+    });
+
+    // 调试：KYLIN_CLEANER_PICKER=<目标> 直接打开选择器，便于自动化截图核验。
+    if let Ok(target) = std::env::var("KYLIN_CLEANER_PICKER") {
+        if !target.is_empty() { picker::open(&ui, &target); }
+    }
+    // 调试：KYLIN_CLEANER_PICKER_TEST=<目录> 走「打开 → 跳转 → 选择当前目录」链路。
+    // Wayland 会话下 xdotool 无法操作原生窗口，用此开关核验回填与 Toast。
+    if let Ok(dir) = std::env::var("KYLIN_CLEANER_PICKER_TEST") {
+        if !dir.is_empty() {
+            picker::open(&ui, "migrate-target");
+            picker::go(&ui, &dir);
+            picker::choose_current(&ui);
+        }
+    }
 
     // 指令分发线程：托盘菜单、第二个进程的 show 汇入 Slint 事件循环。
     // 界面不再提供单独的「托盘」按钮，隐藏主界面统一由关闭窗口触发。

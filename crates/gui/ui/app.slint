@@ -50,6 +50,14 @@ export struct CacheRow {
     risk-level: int,
 }
 
+// 内置目录选择器的一行：名称、绝对路径、是否目录、大小/类型标签
+export struct PickerRow {
+    name: string,
+    path: string,
+    is-dir: bool,
+    size: string,
+}
+
 // 僵尸进程明细：逐个勾选后批量结束，保护项不可选
 export struct ZombieRow {
     pid: int,
@@ -250,6 +258,15 @@ export component AppWindow inherits Window {
     in-out property <string> migrate-source: "";
     in-out property <string> migrate-target: "";
 
+    // ===== 内置路径选择器（不依赖 zenity/kdialog/portal）=====
+    in-out property <bool> picker-open: false;
+    in-out property <string> picker-title: "选择目录";
+    in-out property <string> picker-current: "";
+    in-out property <string> picker-hint: "";
+    in-out property <bool> picker-allow-file: false;
+    in-out property <[PickerRow]> picker-rows;
+    in-out property <[PickerRow]> picker-quick;
+
     // ===== 操作反馈：Loading 遮罩 + Toast 通知条 =====
     in-out property <bool> busy: false;
     in-out property <string> busy-text: "正在处理…";
@@ -300,6 +317,13 @@ export component AppWindow inherits Window {
     // 界面不提供单独的托盘按钮；托盘菜单可恢复主界面或退出。
     // 主题统一入口：界面按钮与 Rust 侧（环境变量/系统偏好）都经此切换，
     // 保证 AppTheme 自定义色板与 std-widgets 的 Palette 始终同步。
+    // 目录选择器：打开(目标)、关闭、跳转、上级、点击行、选择当前目录
+    callback open-picker(string);
+    callback close-picker();
+    callback picker-go(string);
+    callback picker-up();
+    callback picker-enter(int);
+    callback picker-choose-current();
     callback set-theme(bool);
     set-theme(v) => {
         AppTheme.dark = v;
@@ -533,12 +557,13 @@ export component AppWindow inherits Window {
                         if root.active-page == "deb" : Card {
                             Text { text: "deb 安装 / glibc 版本不匹配诊断"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
                             Text { text: "纯 Rust 解析 ELF 的 .gnu.version_r（DT_VERNEED），精确列出所需 GLIBC_x.y 符号版本，与本机 glibc 基线比对。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
-                            HorizontalLayout { spacing: 10px;
-                                LineEdit { placeholder-text: "输入 ELF 或 .deb 绝对路径"; text: root.diag-input; horizontal-stretch: 1; font-size: 14px;
+                            HorizontalLayout { spacing: 10px; vertical-stretch: 0;
+                                LineEdit { placeholder-text: "输入 ELF 或 .deb 绝对路径，或点「浏览…」选择"; text: root.diag-input; horizontal-stretch: 1; font-size: 14px;
                                     edited => { root.diag-input = self.text; }
                                     accepted => { root.diagnose-file(self.text); }
                                 }
-                                Button { text: "诊断"; clicked => { root.diagnose-file(root.diag-input); } }
+                                Button { text: "浏览…"; min-width: 84px; clicked => { root.open-picker("diag-input"); } }
+                                Button { text: "诊断"; min-width: 76px; clicked => { root.diagnose-file(root.diag-input); } }
                             }
                             InfoBox { min-h: 140px;
                                 Text { text: root.diagnosis-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
@@ -604,8 +629,11 @@ export component AppWindow inherits Window {
                                     InfoBox { pad: 12px; horizontal-stretch: 1;
                                         VerticalLayout { spacing: 8px;
                                             Text { text: "源路径"; font-size: 13px; font-weight: 700; color: AppTheme.accent; }
-                                            LineEdit { placeholder-text: "选择要搬家的文件或目录"; font-size: 13px; text: root.migrate-source;
-                                                edited => { root.migrate-source = self.text; } }
+                                            HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                                                LineEdit { placeholder-text: "选择要搬家的文件或目录"; font-size: 13px; text: root.migrate-source; horizontal-stretch: 1;
+                                                    edited => { root.migrate-source = self.text; } }
+                                                Button { text: "浏览…"; min-width: 84px; clicked => { root.open-picker("migrate-source"); } }
+                                            }
                                             Text { text: "同设备 rename(2) 原子秒搬"; font-size: 12px; color: AppTheme.text-muted; }
                                         }
                                     }
@@ -613,8 +641,11 @@ export component AppWindow inherits Window {
                                     InfoBox { pad: 12px; horizontal-stretch: 1;
                                         VerticalLayout { spacing: 8px;
                                             Text { text: "目标挂载"; font-size: 13px; font-weight: 700; color: AppTheme.low; }
-                                            LineEdit { placeholder-text: "选择目标盘或挂载目录"; font-size: 13px; text: root.migrate-target;
-                                                edited => { root.migrate-target = self.text; } }
+                                            HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                                                LineEdit { placeholder-text: "选择目标盘或挂载目录"; font-size: 13px; text: root.migrate-target; horizontal-stretch: 1;
+                                                    edited => { root.migrate-target = self.text; } }
+                                                Button { text: "浏览…"; min-width: 84px; clicked => { root.open-picker("migrate-target"); } }
+                                            }
                                             Text { text: "跨设备 rsync -aHAX --checksum · 可在下方拓扑点「设为目标」"; font-size: 12px; color: AppTheme.text-muted; }
                                         }
                                     }
@@ -740,6 +771,82 @@ export component AppWindow inherits Window {
                             }
                         }
                         Text { text: "执行路径：pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute（polkit 授权，写入 /var/log/kylin-cleaner/audit.log）。点击功能按钮即真实执行，回滚按 manifest 与状态快照逆序恢复。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout { vertical-stretch: 1; }
+        }
+    }
+
+    // ===== 内置目录选择器：只读浏览目录树，回填到对应输入框 =====
+    if root.picker-open : Rectangle {
+        x: 0px; y: 0px; width: 100%; height: 100%;
+        background: #00000080;
+        TouchArea { /* 遮罩吞掉点击 */ }
+        VerticalLayout {
+            HorizontalLayout { vertical-stretch: 1; }
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: 860px;
+                    height: 600px;
+                    background: AppTheme.panel;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: AppTheme.border;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000060;
+                    drop-shadow-offset-y: 8px;
+                    VerticalLayout { padding: 18px; spacing: 10px;
+                        HorizontalLayout { spacing: 10px; vertical-stretch: 0;
+                            Text { text: root.picker-title; font-size: 18px; font-weight: 700; color: AppTheme.text; horizontal-stretch: 1; }
+                            Button { text: "× 关闭"; min-width: 76px; clicked => { root.close-picker(); } }
+                        }
+                        HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                            Button { text: "↑ 上级"; min-width: 76px; clicked => { root.picker-up(); } }
+                            for q in root.picker-quick : Button { min-width: 84px; text: q.name;
+                                clicked => { root.picker-go(q.path); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        LineEdit { placeholder-text: "也可直接输入绝对路径后回车跳转"; font-size: 13px;
+                            accepted => { root.picker-go(self.text); } }
+                        HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                            Text { text: "当前：" + root.picker-current; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: root.picker-hint; font-size: 12px; color: AppTheme.text-muted; }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: AppTheme.panel-alt;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: AppTheme.border;
+                            ScrollView { width: 100%; height: 100%;
+                                VerticalLayout { spacing: 4px; padding: 6px; alignment: start;
+                                    for r[idx] in root.picker-rows : TouchArea {
+                                        width: 100%;
+                                        height: 34px;
+                                        clicked => { root.picker-enter(idx); }
+                                        Rectangle {
+                                            width: 100%; height: 34px;
+                                            background: AppTheme.panel; border-radius: 5px;
+                                            HorizontalLayout { padding: 7px; spacing: 10px;
+                                                Text { text: r.is-dir ? "▣" : "·"; font-size: 13px; width: 22px; color: r.is-dir ? AppTheme.accent : AppTheme.text-muted; }
+                                                Text { text: r.name; font-size: 13px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                Text { text: r.size; font-size: 12px; color: AppTheme.text-muted; width: 88px; horizontal-alignment: right; }
+                                                Text { text: r.is-dir ? "›" : "选中"; font-size: 12px; width: 40px; horizontal-alignment: right;
+                                                    color: r.is-dir ? AppTheme.text-muted : AppTheme.accent; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout { spacing: 10px; vertical-stretch: 0;
+                            Text { text: "点击文件夹进入，点击文件即选中；仅浏览目录，不做任何修改"; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                            Button { text: "取消"; min-width: 76px; clicked => { root.close-picker(); } }
+                            Button { text: "选择当前目录"; min-width: 120px; clicked => { root.picker-choose-current(); } }
+                        }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
