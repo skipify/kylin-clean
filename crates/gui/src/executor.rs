@@ -282,6 +282,39 @@ fn legacy_batch_trash(paths: &[String], hint: &str) -> ExecOutcome {
     }
 }
 
+/// 系统 Helper 为旧版（无 terminate-process）时降级：以当前用户权限发送固定信号。
+/// 仍做 PID 1 / 内核保护名单 / 自身校验；他人或 root 进程会失败并给出更新 Helper 的中文指引。
+fn legacy_terminate(args: &[String], hint: &str) -> ExecOutcome {
+    let pid = args.first().and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
+    let mode = args.get(1).map(|x| x.as_str()).unwrap_or("term");
+    let label = if mode == "kill" { "KILL" } else { "TERM" };
+    let sig = if mode == "kill" { 9 } else { 15 };
+    if pid <= 1 { return fail("PID 非法或为 PID 1，已拦截".into(), hint.into()); }
+    let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    let name = comm.trim();
+    if name.is_empty() { return fail("进程已不存在，无需结束".into(), hint.into()); }
+    if policy::is_protected_parent(name) {
+        return fail(format!("进程 {} 属于系统保护名单，禁止结束", name), hint.into());
+    }
+    if pid == std::process::id() as i32 { return fail("不能结束本程序自身".into(), hint.into()); }
+    let note = format!(
+        "系统 Helper 为旧版（无 terminate-process），已自动降级为当前用户权限发送信号\n{}\n信号：SIG{} · PID {} · {}",
+        hint, label, pid, name);
+    let ok = unsafe { libc::kill(pid, sig) } == 0;
+    // 降级路径不经 root Helper，也须写用户级审计，保证终止操作可追溯
+    user_log(&format!("EXEC terminate-process-legacy pid={} comm={} sig={} ok={}", pid, name, mode, ok));
+    if ok {
+        ExecOutcome {
+            status: "执行成功", level: 0,
+            message: format!("SIG{} → {} ({}) 已发送（用户级降级）", label, pid, name),
+            note, diagnosis: None, refresh: true,
+        }
+    } else {
+        fail(format!("无法结束 {} ({})：权限不足或进程已退出", name, pid),
+            format!("{}\n处理：pkexec bash /绝对路径/scripts/install_helper.sh 更新白名单 Helper，或安装本工具 deb 包", note))
+    }
+}
+
 fn run_helper(action: &'static str, args: Vec<String>) -> ExecOutcome {
     let call = match helper_call(action, &args) {
         Ok(v) => v,
@@ -315,6 +348,10 @@ fn run_helper(action: &'static str, args: Vec<String>) -> ExecOutcome {
             // 旧版 Helper 不认识批量动作：rc=2 + 「不在白名单内」→ 自动降级，不让功能失效
             if action == "trash-paths" && !o.status.success() && stderr.contains("不在白名单内") {
                 return legacy_batch_trash(&args, source_note);
+            }
+            // 旧版 Helper 不认识任务管理器的结束进程动作：降级为当前用户权限发信号
+            if action == "terminate-process" && !o.status.success() && stderr.contains("不在白名单内") {
+                return legacy_terminate(&args, source_note);
             }
             if o.status.success() {
                 let msg = stdout.lines().last().unwrap_or("操作已执行").to_string();
@@ -612,5 +649,25 @@ mod tests {
         assert_eq!(log.lines().filter(|l| *l == "trash-path").count(), 2,
             "应逐项调用两次 trash-path，实际调用记录：\n{}", log);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 旧版 Helper 无 terminate-process 时，降级为当前用户权限对自有进程发信号。
+    #[test]
+    fn 降级结束进程_用户态信号生效() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as i32;
+        let out = legacy_terminate(&[pid.to_string(), "term".into()], "（单测）");
+        assert_eq!(out.level, 0, "实际返回：{} {}", out.status, out.message);
+        assert!(out.message.contains("用户级降级"));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(fs::read_to_string(format!("/proc/{pid}/comm")).is_err(), "子进程应已退出");
+    }
+
+    #[test]
+    fn 降级结束进程_拒绝pid1() {
+        let out = legacy_terminate(&["1".into(), "term".into()], "（单测）");
+        assert_ne!(out.level, 0);
+        assert!(out.message.contains("PID 1"));
     }
 }

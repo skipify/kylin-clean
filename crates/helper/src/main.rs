@@ -19,7 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const ALLOWED_ACTIONS: &[&str] = &[
     "drop-caches", "systemd-start", "systemd-stop", "systemd-enable", "systemd-disable",
-    "trash-path", "trash-paths", "apt-remove", "migrate", "sigchld", "restore-snapshot",
+    "trash-path", "trash-paths", "apt-remove", "migrate", "sigchld",
+    "terminate-process", "restore-snapshot",
 ];
 
 /// 服务单元保护前缀（大小写不敏感）
@@ -372,6 +373,40 @@ fn main() {
                 if !ok { std::process::exit(6); }
             }
         }
+        "terminate-process" => {
+            let pid = args.get(2).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+            let mode = args.get(3).map(|s| s.as_str()).unwrap_or("term");
+            let Some(sig) = signal_from_mode(mode) else {
+                deny("信号只允许 term（SIGTERM）或 kill（SIGKILL）");
+            };
+            if pid <= 1 { deny("PID 非法或为 PID 1"); }
+            let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            let name = comm.trim();
+            let lower = name.to_lowercase();
+            if lower.is_empty() { deny("进程已不存在"); }
+            if PROTECTED_PARENTS.iter().any(|p| lower.starts_with(&p.to_lowercase())) {
+                deny(&format!("进程 {} 属于系统保护名单，禁止结束", name));
+            }
+            // 内核线程（kthreadd 的子进程）与 Helper 自身/提权父进程一律拒绝
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let ppid = stat.rfind(')')
+                .and_then(|i| stat[i + 1..].split_whitespace().nth(1))
+                .and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
+            if ppid == 2 { deny("内核线程（父进程为 kthreadd）禁止结束"); }
+            if pid == std::process::id() as i32 || pid == unsafe { getppid() } {
+                deny("禁止结束 Helper 自身或其父进程（pkexec 提权链）");
+            }
+            let label = if mode == "kill" { "KILL" } else { "TERM" };
+            if dry_run {
+                println!("[DRY-RUN] SIG{} → {}（{}）", label, pid, name);
+            } else {
+                let ok = unsafe { kill(pid, sig) } == 0;
+                println!("SIG{} → {} ({}) -> {}；终止进程不可自动回滚，仅记录操作",
+                    label, pid, name, if ok { "已发送" } else { "失败" });
+                audit(&format!("EXEC terminate-process pid={} comm={} sig={} ok={}", pid, name, mode, ok));
+                if !ok { std::process::exit(6); }
+            }
+        }
         "restore-snapshot" => {
             let wanted = args.get(2).map(|s| s.as_str()).unwrap_or("latest");
             if dry_run {
@@ -423,14 +458,29 @@ fn main() {
     }
 }
 
+/// 只允许两个固定信号，避免用字符串拼出任意 kill 参数。
+fn signal_from_mode(mode: &str) -> Option<i32> {
+    match mode { "term" => Some(15), "kill" => Some(9), _ => None }
+}
+
 extern "C" {
     fn getuid() -> u32;
+    fn getppid() -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 结束进程动作的白名单与固定信号() {
+        assert!(ALLOWED_ACTIONS.contains(&"terminate-process"));
+        assert_eq!(signal_from_mode("term"), Some(15));   // SIGTERM
+        assert_eq!(signal_from_mode("kill"), Some(9));   // SIGKILL
+        assert_eq!(signal_from_mode("HUP"), None);
+        assert_eq!(signal_from_mode("rm -rf /"), None);
+    }
 
     #[test]
     fn valid_unit_字符白名单() {

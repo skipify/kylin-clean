@@ -49,7 +49,8 @@ KylinCleaner 0.1.0
     polkit 由 org.kylin.cleaner.policy 授权；不带 --execute 为 DRY-RUN。
     Helper 白名单动作：drop-caches / systemd-start|stop|enable|disable /
     trash-path / trash-paths（一次授权批量清理系统缓存目录） / apt-remove /
-    migrate / sigchld / restore-snapshot。
+    migrate / sigchld / terminate-process <pid> term|kill（结束进程，固定信号） /
+    restore-snapshot。终止进程不可自动回滚，只登记审计与回滚中心。
     执行结果写入 /var/log/kylin-cleaner/audit.log（用户级审计在
     $HOME/.local/share/kylin-cleaner/audit.log），快照与 manifest 在
     /var/backups/kylin-cleaner/<ts>/。
@@ -57,6 +58,12 @@ KylinCleaner 0.1.0
     打开内置目录选择器：上级、主目录/根目录/挂载点快捷入口、点击文件夹进入、
     点击文件即选中、也可直接输入路径回车跳转。仅只读浏览目录，不做任何修改；
     本机无 zenity/kdialog/portal，故不依赖外部对话框，亮暗主题均适配。
+任务管理器：侧边栏「任务管理器」分组含进程 / 性能 / 资源 / 连接 4 页，
+    共用 CPU/内存/磁盘/网络概况带与最近 60 次采样迷你曲线，每 2 秒只读采样。
+    进程页可搜索、排序、选中详情、结束所选或强制结束；性能页显示每核心占用、
+    频率/温度、内存构成与磁盘网络速率；资源页显示 FD/线程/连接总数、FD 排行与
+    分区容量；连接页按端口筛选并反查所属进程。参考 Argus 的信息架构（AGPL-3.0，
+    仅借鉴交互与视觉范式，不复用代码/素材），指标全部按 Linux /proc 与 /sys 口径。
 僵尸进程交互：①「重新扫描」→ ② 勾选（全选 / 全不选 / 逐行复选框）→ ③「结束所选进程」。
     结束所选会按父进程去重批量发送 SIGCHLD 促其 waitpid() 回收僵尸；
     僵尸本身无法直接 kill，PID 1 与 KYSEC 保护进程自动置灰不可选。
@@ -68,7 +75,9 @@ KylinCleaner 0.1.0
     KYLIN_CLEANER_EXEC=1 触发一次安全只读执行、=memory 触发内存释放、
     =zombie 触发「全选 → 结束所选进程」批量链、=cache 触发缓存清理批量链、
     KYLIN_CLEANER_PICKER=<目标> 直接打开目录选择器、
-    KYLIN_CLEANER_PICKER_TEST=<目录> 核验「打开 → 跳转 → 选择当前目录」回填链，
+    KYLIN_CLEANER_PICKER_TEST=<目录> 核验「打开 → 跳转 → 选择当前目录」回填链、
+    KYLIN_CLEANER_TM_SEQ=<秒> 单实例轮播任务管理器 4 页、
+    KYLIN_CLEANER_TM_TERMINATE=<pid> 核验结束进程链（旧 Helper 自动降级），
     均仅用于自动化截图核验与性能基准。
 从源码运行：未安装本 deb 时，GUI 会自动发现与自身同目录的构建产物
     kylin-cleaner-helper，并经 pkexec 提权：点击内存释放等受控操作后弹出

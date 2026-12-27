@@ -58,6 +58,23 @@ export struct PickerRow {
     size: string,
 }
 
+// 任务管理器：进程表 / 连接表 / 分区容量 / FD 排行
+export struct ProcessRow {
+    pid: int, ppid: int, name: string, cpu: string, mem: string,
+    threads: string, fds: string, state: string, user: string,
+    cmdline: string, protected: bool,
+}
+export struct ConnRow {
+    proto: string, local: string, remote: string, state: string,
+    pid: int, proc-name: string,
+}
+export struct DiskRow {
+    mount: string, fs: string, total: string, used: string, pct: float,
+}
+export struct FdRow {
+    pid: int, name: string, fds: string, threads: string,
+}
+
 // 僵尸进程明细：逐个勾选后批量结束，保护项不可选
 export struct ZombieRow {
     pid: int,
@@ -215,6 +232,38 @@ component StatCard inherits Card {
     }
 }
 
+// 参考 Argus「概况带」：数值 + 最近 60 次采样的迷你曲线（用 60 根细柱表示）
+component MiniMetric inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub;
+    in property <[float]> history;
+    in property <color> accent;
+    height: 100px;
+    background: AppTheme.panel;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: AppTheme.border;
+    VerticalLayout { padding: 10px; spacing: 3px;
+        HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+            Text { text: label; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: value; font-size: 21px; font-weight: 700; color: accent; }
+        }
+        Rectangle { height: 34px;
+            for v[idx] in history : Rectangle {
+                x: idx * 4px;
+                y: parent.height - parent.height * v / 100;
+                width: 3px;
+                height: parent.height * v / 100;
+                background: accent;
+                border-radius: 1px;
+            }
+        }
+        Text { text: sub; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+    }
+}
+
 export component AppWindow inherits Window {
     width: 1440px;
     height: 900px;
@@ -266,6 +315,35 @@ export component AppWindow inherits Window {
     in-out property <bool> picker-allow-file: false;
     in-out property <[PickerRow]> picker-rows;
     in-out property <[PickerRow]> picker-quick;
+
+    // ===== 任务管理器（参考 Argus 的概况带 + 表格信息架构，数据源 /proc 与 /sys）=====
+    in-out property <string> tm-cpu-value: "0%";
+    in-out property <string> tm-cpu-sub: "等待采样";
+    in-out property <string> tm-mem-value: "—";
+    in-out property <string> tm-mem-sub: "";
+    in-out property <string> tm-disk-value: "—";
+    in-out property <string> tm-disk-sub: "";
+    in-out property <string> tm-net-value: "—";
+    in-out property <string> tm-net-sub: "";
+    in property <[float]> hist-cpu;
+    in property <[float]> hist-mem;
+    in property <[float]> hist-disk;
+    in property <[float]> hist-net;
+    in property <[float]> tm-core-pcts;
+    in property <[string]> tm-core-labels;
+    in-out property <string> tm-perf-text: "正在等待首次采样…";
+    in-out property <string> tm-resource-text: "正在等待首次采样…";
+    in-out property <string> tm-selected-detail: "点击进程表中的一行可查看完整命令行与资源信息。";
+    in-out property <string> tm-status: "每 2 秒自动刷新";
+    in-out property <string> tm-search: "";
+    in-out property <string> tm-port: "";
+    in-out property <bool> tm-auto: true;
+    in-out property <int> tm-sort: 0;      // 0 CPU / 1 内存 / 2 PID
+    in-out property <int> tm-selected-pid: -1;
+    in property <[ProcessRow]> tm-process-rows;
+    in property <[ConnRow]> tm-conn-rows;
+    in property <[DiskRow]> tm-disk-rows;
+    in property <[FdRow]> tm-fd-rows;
 
     // ===== 操作反馈：Loading 遮罩 + Toast 通知条 =====
     in-out property <bool> busy: false;
@@ -324,6 +402,12 @@ export component AppWindow inherits Window {
     callback picker-up();
     callback picker-enter(int);
     callback picker-choose-current();
+    // 任务管理器：立即采样、排序、选中行、结束所选进程（term/kill）、端口筛选
+    callback tm-refresh();
+    callback tm-set-sort(int);
+    callback tm-select-process(int);
+    callback tm-terminate(int, string);
+    callback tm-apply-filter();
     callback set-theme(bool);
     set-theme(v) => {
         AppTheme.dark = v;
@@ -380,6 +464,12 @@ export component AppWindow inherits Window {
                 NavButton { label: "启动项管理"; icon: "⚡"; selected: root.active-page == "autostart"; clicked => { root.select-page("autostart"); } }
                 NavButton { label: "系统服务"; icon: "⚙"; selected: root.active-page == "services"; clicked => { root.select-page("services"); } }
                 NavButton { label: "文件搬家"; icon: "⇄"; selected: root.active-page == "migrate"; clicked => { root.select-page("migrate"); } }
+                Rectangle { height: 1px; background: AppTheme.border; }
+                Text { text: "任务管理器"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                NavButton { label: "进程"; icon: "▦"; selected: root.active-page == "tm-process"; clicked => { root.select-page("tm-process"); } }
+                NavButton { label: "性能"; icon: "◈"; selected: root.active-page == "tm-performance"; clicked => { root.select-page("tm-performance"); } }
+                NavButton { label: "资源"; icon: "▣"; selected: root.active-page == "tm-resource"; clicked => { root.select-page("tm-resource"); } }
+                NavButton { label: "连接"; icon: "⇄"; selected: root.active-page == "tm-connection"; clicked => { root.select-page("tm-connection"); } }
                 Rectangle { vertical-stretch: 1; }
                 NavButton { label: "日志与回滚"; icon: "↺"; selected: root.active-page == "logs"; clicked => { root.select-page("logs"); } }
                 }
@@ -394,6 +484,16 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         spacing: 14px;
                         padding-right: 6px;
+
+                        // ===== 任务管理器概况带（参考 Argus：4 卡 + 最近 60 次采样迷你曲线）=====
+                        if root.active-page == "tm-process" || root.active-page == "tm-performance"
+                            || root.active-page == "tm-resource" || root.active-page == "tm-connection" : HorizontalLayout {
+                            spacing: 12px; vertical-stretch: 0;
+                            MiniMetric { label: "CPU"; value: root.tm-cpu-value; sub: root.tm-cpu-sub; history: root.hist-cpu; accent: AppTheme.accent; horizontal-stretch: 1; }
+                            MiniMetric { label: "内存"; value: root.tm-mem-value; sub: root.tm-mem-sub; history: root.hist-mem; accent: AppTheme.low; horizontal-stretch: 1; }
+                            MiniMetric { label: "磁盘"; value: root.tm-disk-value; sub: root.tm-disk-sub; history: root.hist-disk; accent: AppTheme.medium; horizontal-stretch: 1; }
+                            MiniMetric { label: "网络"; value: root.tm-net-value; sub: root.tm-net-sub; history: root.hist-net; accent: AppTheme.high; horizontal-stretch: 1; }
+                        }
 
                         // ---------- 总览 ----------
                         if root.active-page == "overview" : VerticalLayout {
@@ -670,6 +770,189 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+
+                        // ---------- 任务管理器：进程 ----------
+                        if root.active-page == "tm-process" : Card {
+                            Text { text: "进程（/proc 只读采样 · 每 2 秒刷新）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "CPU 为两次采样的 utime+stime 差值 / USER_HZ，多核进程可超过 100%；内存为 VmRSS 常驻集（含共享页）。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                                LineEdit { placeholder-text: "搜索名称 / PID / 命令行"; text: root.tm-search; horizontal-stretch: 1; font-size: 13px;
+                                    edited => { root.tm-search = self.text; } }
+                                Button { text: "按 CPU"; min-width: 76px; clicked => { root.tm-set-sort(0); } }
+                                Button { text: "按内存"; min-width: 76px; clicked => { root.tm-set-sort(1); } }
+                                Button { text: "刷新"; min-width: 64px; clicked => { root.tm-refresh(); } }
+                                Text { text: "自动"; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; }
+                                Switch { checked: root.tm-auto; toggled => { root.tm-auto = self.checked; } }
+                                Button { text: "结束所选"; min-width: 88px; enabled: root.tm-selected-pid > 0; clicked => { root.tm-terminate(root.tm-selected-pid, "term"); } }
+                                Button { text: "强制结束"; min-width: 88px; enabled: root.tm-selected-pid > 0; clicked => { root.tm-terminate(root.tm-selected-pid, "kill"); } }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                background: AppTheme.panel-alt; border-radius: 8px;
+                                border-width: 1px; border-color: AppTheme.border;
+                                ScrollView { width: 100%; height: 100%;
+                                    VerticalLayout { padding: 6px; spacing: 4px; alignment: start;
+                                        HorizontalLayout { padding: 4px; spacing: 8px; vertical-stretch: 0;
+                                            Text { text: "名称"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 190px; }
+                                            Text { text: "PID"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 62px; }
+                                            Text { text: "CPU"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 68px; }
+                                            Text { text: "内存"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 84px; }
+                                            Text { text: "线程"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 56px; }
+                                            Text { text: "FD"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 56px; }
+                                            Text { text: "状态"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 76px; }
+                                            Text { text: "用户"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                        }
+                                        for p[idx] in root.tm-process-rows : TouchArea {
+                                            width: 100%; height: 32px;
+                                            clicked => { root.tm-select-process(p.pid); }
+                                            Rectangle {
+                                                width: 100%; height: 32px; border-radius: 5px;
+                                                background: p.pid == root.tm-selected-pid ? AppTheme.accent-soft : AppTheme.panel;
+                                                HorizontalLayout { padding: 6px; spacing: 8px;
+                                                    Text { text: p.name; font-size: 12px; color: AppTheme.text; width: 190px; overflow: elide; }
+                                                    Text { text: "" + p.pid; font-size: 12px; color: AppTheme.text-muted; width: 62px; }
+                                                    Text { text: p.cpu; font-size: 12px; color: AppTheme.accent; width: 68px; }
+                                                    Text { text: p.mem; font-size: 12px; color: AppTheme.text; width: 84px; }
+                                                    Text { text: p.threads; font-size: 12px; color: AppTheme.text-muted; width: 56px; }
+                                                    Text { text: p.fds; font-size: 12px; color: AppTheme.text-muted; width: 56px; }
+                                                    Text { text: p.state; font-size: 12px; color: AppTheme.text-muted; width: 76px; }
+                                                    Text { text: p.user; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                                                    if p.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            InfoBox { min-h: 58px; vertical-stretch: 0;
+                                Text { text: root.tm-selected-detail; font-size: 12px; color: AppTheme.text; wrap: word-wrap; }
+                            }
+                            Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; }
+                        }
+
+                        // ---------- 任务管理器：性能 ----------
+                        if root.active-page == "tm-performance" : Card {
+                            Text { text: "性能（CPU 每核心 / 内存 / 磁盘 / 网络）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            HorizontalLayout { spacing: 10px; vertical-stretch: 0;
+                                Button { text: "刷新采样"; min-width: 96px; clicked => { root.tm-refresh(); } }
+                                Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: "自动刷新"; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; }
+                                Switch { checked: root.tm-auto; toggled => { root.tm-auto = self.checked; } }
+                            }
+                            InfoBox { min-h: 130px; vertical-stretch: 0;
+                                Text { text: root.tm-perf-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                            }
+                            Text { text: "每核心占用（/proc/stat cpuN）"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                            Rectangle { vertical-stretch: 1; background: AppTheme.panel-alt; border-radius: 8px;
+                                border-width: 1px; border-color: AppTheme.border;
+                                ScrollView { width: 100%; height: 100%;
+                                    VerticalLayout { padding: 8px; spacing: 6px; alignment: start;
+                                        for c[idx] in root.tm-core-pcts : HorizontalLayout {
+                                            spacing: 10px; vertical-stretch: 0;
+                                            Text { text: "核心 " + idx; font-size: 12px; color: AppTheme.text-muted; width: 76px; }
+                                            Rectangle { height: 14px; horizontal-stretch: 1; background: AppTheme.panel; border-radius: 7px; clip: true;
+                                                Rectangle { x: 0px; y: 0px; height: 14px; width: parent.width * c / 100; background: AppTheme.accent; }
+                                            }
+                                            Text { text: root.tm-core-labels[idx]; font-size: 12px; color: AppTheme.text; width: 62px; horizontal-alignment: right; }
+                                        }
+                                    }
+                                }
+                            }
+                            Text { text: "温度与频率取自 /sys/class/thermal 与 cpufreq；信创机型若无传感器则显示「不可用」，不做硬件探测写入。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                        }
+
+                        // ---------- 任务管理器：资源 ----------
+                        if root.active-page == "tm-resource" : Card {
+                            Text { text: "资源（句柄 / 线程 / 分区容量）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            HorizontalLayout { spacing: 10px; vertical-stretch: 0;
+                                Button { text: "刷新采样"; min-width: 96px; clicked => { root.tm-refresh(); } }
+                                Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                            }
+                            InfoBox { min-h: 72px; vertical-stretch: 0;
+                                Text { text: root.tm-resource-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                            }
+                            HorizontalLayout { spacing: 12px; vertical-stretch: 1;
+                                Card { horizontal-stretch: 1;
+                                    Text { text: "文件描述符占用排行（Top 8）"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                    ScrollView { width: 100%; height: 100%;
+                                        VerticalLayout { spacing: 4px; alignment: start;
+                                            for f in root.tm-fd-rows : Rectangle {
+                                                background: AppTheme.panel-alt; border-radius: 5px;
+                                                HorizontalLayout { padding: 6px; spacing: 8px;
+                                                    Text { text: f.name; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: "PID " + f.pid; font-size: 12px; color: AppTheme.text-muted; width: 92px; }
+                                                    Text { text: f.threads + " 线程"; font-size: 12px; color: AppTheme.text-muted; width: 84px; }
+                                                    Text { text: f.fds + " FD"; font-size: 12px; color: AppTheme.accent; width: 76px; horizontal-alignment: right; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                                Card { horizontal-stretch: 1;
+                                    Text { text: "分区容量（df -P -B1）"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                    ScrollView { width: 100%; height: 100%;
+                                        VerticalLayout { spacing: 8px; alignment: start;
+                                            for d in root.tm-disk-rows : VerticalLayout { spacing: 3px; vertical-stretch: 0;
+                                                Text { text: d.mount + "  ·  " + d.fs; font-size: 12px; color: AppTheme.text; overflow: elide; }
+                                                Rectangle { height: 12px; background: AppTheme.panel-alt; border-radius: 6px; clip: true;
+                                                    Rectangle { x: 0px; y: 0px; height: 12px; width: parent.width * d.pct / 100; background: AppTheme.low; }
+                                                }
+                                                Text { text: d.used + " / " + d.total; font-size: 11px; color: AppTheme.text-muted; }
+                                            }
+                                        }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+                        }
+
+                        // ---------- 任务管理器：连接 ----------
+                        if root.active-page == "tm-connection" : Card {
+                            Text { text: "连接与端口（/proc/net/tcp* · inode → 进程）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "按端口查找连接及所属进程；点击行选中进程后可结束。麒麟下断开单条连接需内核能力，本页只做只读定位。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                                LineEdit { placeholder-text: "按端口筛选，如 22 / 8080"; text: root.tm-port; horizontal-stretch: 1; font-size: 13px;
+                                    edited => { root.tm-port = self.text; }
+                                    accepted => { root.tm-apply-filter(); } }
+                                Button { text: "按端口查找"; min-width: 100px; clicked => { root.tm-apply-filter(); } }
+                                Button { text: "清除"; min-width: 64px; clicked => { root.tm-port = ""; root.tm-apply-filter(); } }
+                                Button { text: "刷新"; min-width: 64px; clicked => { root.tm-refresh(); } }
+                                Button { text: "结束所选进程"; min-width: 112px; enabled: root.tm-selected-pid > 0; clicked => { root.tm-terminate(root.tm-selected-pid, "term"); } }
+                            }
+                            Rectangle { vertical-stretch: 1; background: AppTheme.panel-alt; border-radius: 8px;
+                                border-width: 1px; border-color: AppTheme.border;
+                                ScrollView { width: 100%; height: 100%;
+                                    VerticalLayout { padding: 6px; spacing: 4px; alignment: start;
+                                        HorizontalLayout { padding: 4px; spacing: 8px; vertical-stretch: 0;
+                                            Text { text: "协议"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 60px; }
+                                            Text { text: "本地地址"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                            Text { text: "远端地址"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                            Text { text: "状态"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 92px; }
+                                            Text { text: "PID"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 68px; }
+                                            Text { text: "进程"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 140px; }
+                                        }
+                                        for c in root.tm-conn-rows : TouchArea {
+                                            width: 100%; height: 32px;
+                                            clicked => { if c.pid > 0 { root.tm-select-process(c.pid); } }
+                                            Rectangle {
+                                                width: 100%; height: 32px; border-radius: 5px;
+                                                background: c.pid == root.tm-selected-pid && c.pid > 0 ? AppTheme.accent-soft : AppTheme.panel;
+                                                HorizontalLayout { padding: 6px; spacing: 8px;
+                                                    Text { text: c.proto; font-size: 12px; color: AppTheme.accent; width: 60px; }
+                                                    Text { text: c.local; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: c.remote; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: c.state; font-size: 12px; color: AppTheme.text-muted; width: 92px; }
+                                                    Text { text: c.pid > 0 ? "" + c.pid : "—"; font-size: 12px; color: AppTheme.text-muted; width: 68px; }
+                                                    Text { text: c.proc-name; font-size: 12px; color: AppTheme.text; width: 140px; overflow: elide; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; }
                         }
 
                         // ---------- 日志与回滚 ----------

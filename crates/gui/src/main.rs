@@ -14,7 +14,7 @@ slint::include_modules!();
 use executor::{BatchItem, ExecKind, ExecSpec, UserAction};
 use kylin_cleaner_core::{
     autostart, deb_doctor, env, memory, mounts, packages, plan, policy, process, scanner, services,
-    HealthReport, Risk,
+    taskmgr, HealthReport, Risk,
 };
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -461,7 +461,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // KYLIN_CLEANER_PAGE=<页面 id> 直达指定模块，便于自动化截图逐页核验操作入口。
     if let Ok(page) = std::env::var("KYLIN_CLEANER_PAGE") {
-        if !page.is_empty() { ui.set_active_page(s(page)); }
+        if !page.is_empty() {
+            TM_ACTIVE.store(page.starts_with("tm-"), Ordering::Relaxed);
+            ui.set_active_page(s(page));
+        }
     }
     // 调试：KYLIN_CLEANER_FILL_OPS=N 填充演示记录，用于核验 50 条上限与列表滚动。
     if let Ok(n) = std::env::var("KYLIN_CLEANER_FILL_OPS") {
@@ -499,6 +502,10 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_select_page(move |page| {
         if let Some(ui) = w.upgrade() {
             ui.set_active_page(page.clone());
+            // 采样线程据此决定是否采集；切到任务管理器页面时立即用最近一次快照重绘
+            let tm_page = page.to_string().starts_with("tm-");
+            TM_ACTIVE.store(tm_page, Ordering::Relaxed);
+            if tm_page { tm_reapply(&ui); }
             ui.set_status_message(s(format!("当前页面：{}", page)));
         }
     });
@@ -915,6 +922,66 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
 
+    // ===== 任务管理器：4 个页面共用采样线程与执行链 =====
+    let w = weak.clone();
+    ui.on_tm_refresh(move || { tm_refresh_now(w.clone()); });
+
+    let w = weak.clone();
+    ui.on_tm_set_sort(move |n| {
+        if let Some(ui) = w.upgrade() {
+            ui.set_tm_sort(n);
+            tm_reapply(&ui);
+            ui.set_status_message(s(match n { 1 => "进程已按内存排序", 2 => "进程已按 PID 排序", _ => "进程已按 CPU 排序" }));
+        }
+    });
+
+    let w = weak.clone();
+    ui.on_tm_select_process(move |pid| {
+        if let Some(ui) = w.upgrade() { tm_select_process(&ui, pid); }
+    });
+
+    let w = weak.clone();
+    ui.on_tm_terminate(move |pid, mode| {
+        if let Some(ui) = w.upgrade() { tm_terminate(&ui, pid, mode.as_ref()); }
+    });
+
+    let w = weak.clone();
+    ui.on_tm_apply_filter(move || {
+        if let Some(ui) = w.upgrade() {
+            let p = ui.get_tm_port().to_string();
+            tm_reapply(&ui);
+            show_toast(&ui, if p.trim().is_empty() { "已显示全部连接".into() }
+                else { format!("已按端口 {} 筛选连接", p.trim()) }, 0);
+        }
+    });
+
+    // 调试：KYLIN_CLEANER_TM_TERMINATE=<pid> 触发一次结束进程链，
+    // 配合本地 fake helper 核验「旧版 Helper 自动降级」与执行反馈。
+    if let Ok(pid) = std::env::var("KYLIN_CLEANER_TM_TERMINATE") {
+        if let Ok(pid) = pid.parse::<i32>() { tm_terminate(&ui, pid, "term"); }
+    }
+
+    spawn_taskmgr(weak.clone());
+
+    // 调试：单实例轮播任务管理器 4 页，便于自动化截图逐页核验（不影响正式交互）。
+    if let Ok(sec) = std::env::var("KYLIN_CLEANER_TM_SEQ") {
+        let secs = sec.parse::<u64>().unwrap_or(3).max(2);
+        let w = weak.clone();
+        std::thread::spawn(move || {
+            for page in ["tm-process", "tm-performance", "tm-resource", "tm-connection"] {
+                let w = w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        TM_ACTIVE.store(true, Ordering::Relaxed);
+                        ui.set_active_page(s(page));
+                        tm_reapply(&ui);
+                    }
+                });
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+            }
+        });
+    }
+
     // 指令分发线程：托盘菜单、第二个进程的 show 汇入 Slint 事件循环。
     // 界面不再提供单独的「托盘」按钮，隐藏主界面统一由关闭窗口触发。
     let w = weak.clone();
@@ -983,4 +1050,262 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::run_event_loop_until_quit()?;
     ipc::cleanup();
     Ok(())
+}
+
+// ===== 任务管理器：/proc 与 /sys 只读采样 → Slint 属性（参考 Argus 信息架构）=====
+
+/// 概况带迷你曲线的容量（最近 60 次采样，每 2 秒一次，约 2 分钟）。
+const TM_HISTORY: usize = 60;
+
+#[derive(Clone, Default)]
+struct TmHist {
+    cpu: Vec<f32>, mem: Vec<f32>, disk: Vec<f32>, net: Vec<f32>,
+}
+
+/// 最近一次完整快照：排序、筛选、选中详情等 UI 操作直接复用，不必重新遍历 /proc。
+static TM_LAST: std::sync::Mutex<Option<std::sync::Arc<taskmgr::Snapshot>>> = std::sync::Mutex::new(None);
+static TM_SAMPLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 任务管理器分类当前是否可见：不可见时采样线程休眠，避免常驻遍历 /proc 浪费 CPU。
+static TM_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn hist_push(v: &mut Vec<f32>, x: f32) {
+    v.push(x);
+    if v.len() > TM_HISTORY { v.remove(0); }
+}
+
+/// 把速率类指标折算成 0–100 的相对高度（10 MB/s 为满格），供迷你曲线显示。
+fn tm_hist_values(snap: &taskmgr::Snapshot) -> (f32, f32, f32, f32) {
+    let mem_pct = if snap.mem.total_kb > 0 {
+        100.0 * snap.mem.used_kb as f32 / snap.mem.total_kb as f32
+    } else { 0.0 };
+    let rate_pct = |v: f64| (v / (10.0 * 1024.0 * 1024.0) * 100.0).min(100.0) as f32;
+    (
+        snap.cpu.total_pct.clamp(0.0, 100.0),
+        mem_pct.clamp(0.0, 100.0),
+        rate_pct(snap.io.disk_read_bps + snap.io.disk_write_bps),
+        rate_pct(snap.io.net_rx_bps + snap.io.net_tx_bps),
+    )
+}
+
+fn tm_model(v: Vec<f32>) -> ModelRc<f32> { ModelRc::new(VecModel::from(v)) }
+
+/// 把一次采样结果应用到界面：概况带、4 个页面模型与文本。
+fn apply_tm_snapshot(ui: &AppWindow, snap: std::sync::Arc<taskmgr::Snapshot>, hist: Option<&TmHist>) {
+    *TM_LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap.clone());
+    let snap = snap.as_ref();
+    let page = ui.get_active_page().to_string();
+    // 只有真正采样才递增计数；排序、筛选、切页等重绘不得虚增「第 N 次采样」
+    let n = TM_SAMPLES.load(Ordering::Relaxed);
+
+    ui.set_tm_cpu_value(s(format!("{:.0}%", snap.cpu.total_pct)));
+    ui.set_tm_cpu_sub(s(format!("{} 核 · 负载 {:.2} / {:.2} / {:.2}",
+        snap.cpu.cores, snap.cpu.loadavg[0], snap.cpu.loadavg[1], snap.cpu.loadavg[2])));
+    ui.set_tm_mem_value(s(taskmgr::fmt_bytes(snap.mem.used_kb.saturating_mul(1024))));
+    ui.set_tm_mem_sub(s(format!("可用 {} / 共 {}",
+        taskmgr::fmt_bytes(snap.mem.available_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.total_kb.saturating_mul(1024)))));
+    let disk_sum = snap.io.disk_read_bps + snap.io.disk_write_bps;
+    let net_sum = snap.io.net_rx_bps + snap.io.net_tx_bps;
+    ui.set_tm_disk_value(s(taskmgr::fmt_rate(disk_sum)));
+    ui.set_tm_disk_sub(s(format!("读 {} · 写 {}",
+        taskmgr::fmt_rate(snap.io.disk_read_bps), taskmgr::fmt_rate(snap.io.disk_write_bps))));
+    ui.set_tm_net_value(s(taskmgr::fmt_rate(net_sum)));
+    ui.set_tm_net_sub(s(format!("收 {} · 发 {} · {}",
+        taskmgr::fmt_rate(snap.io.net_rx_bps), taskmgr::fmt_rate(snap.io.net_tx_bps),
+        if snap.io.net_iface.is_empty() { "无活动网卡" } else { &snap.io.net_iface })));
+
+    if let Some(h) = hist {
+        ui.set_hist_cpu(tm_model(h.cpu.clone()));
+        ui.set_hist_mem(tm_model(h.mem.clone()));
+        ui.set_hist_disk(tm_model(h.disk.clone()));
+        ui.set_hist_net(tm_model(h.net.clone()));
+    }
+
+    // 按当前页面重建对应模型：概况带与历史总是更新，表格只更新可见页
+    match page.as_str() {
+        "tm-performance" => {
+    let freq = snap.cpu.freq_mhz.map(|v| format!("{v} MHz")).unwrap_or_else(|| "不可用".into());
+    let temp = snap.cpu.temp_c.map(|v| format!("{v:.0} °C")).unwrap_or_else(|| "不可用".into());
+    ui.set_tm_perf_text(s(format!(
+        "CPU：{:.1}% · {} 核 · 频率 {} · 温度 {}（/proc/stat、/sys）\n\
+         内存：已用 {} / 共 {}（可用 {} · 缓存 {} · 缓冲 {}）\n\
+         交换分区：已用 {} / 共 {}\n\
+         磁盘：读 {} · 写 {}（/proc/diskstats，扇区 × 512）\n\
+         网络：收 {} · 发 {}（网卡 {}，排除 lo）\n\
+         负载：{:.2} / {:.2} / {:.2} · 已运行 {}",
+        snap.cpu.total_pct, snap.cpu.cores, freq, temp,
+        taskmgr::fmt_bytes(snap.mem.used_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.total_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.available_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.cached_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.buffers_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.swap_used_kb.saturating_mul(1024)),
+        taskmgr::fmt_bytes(snap.mem.swap_total_kb.saturating_mul(1024)),
+        taskmgr::fmt_rate(snap.io.disk_read_bps), taskmgr::fmt_rate(snap.io.disk_write_bps),
+        taskmgr::fmt_rate(snap.io.net_rx_bps), taskmgr::fmt_rate(snap.io.net_tx_bps),
+        if snap.io.net_iface.is_empty() { "—" } else { &snap.io.net_iface },
+        snap.cpu.loadavg[0], snap.cpu.loadavg[1], snap.cpu.loadavg[2],
+        taskmgr::fmt_uptime(snap.cpu.uptime_secs),
+    )));
+    ui.set_tm_core_pcts(tm_model(snap.cpu.per_core_pct.clone()));
+    ui.set_tm_core_labels(ModelRc::new(VecModel::from(
+        snap.cpu.per_core_pct.iter().map(|c| s(format!("{:.0}%", c))).collect::<Vec<_>>(),
+    )));
+
+        }
+        "tm-resource" => {
+    ui.set_tm_resource_text(s(format!(
+        "进程 {} · 线程 {} · 文件描述符 {} · TCP 连接 {} · 监听端口 {} · 分区 {}",
+        snap.process_count, snap.thread_count, snap.fd_count,
+        snap.tcp_count, snap.listen_count, snap.disks.len(),
+    )));
+    let mut fd_top: Vec<&taskmgr::ProcessEntry> = snap.processes.iter().collect();
+    fd_top.sort_by_key(|a| std::cmp::Reverse(a.fds));
+    let fd_rows: Vec<FdRow> = fd_top.iter().take(8).map(|p| FdRow {
+        pid: p.pid as i32,
+        name: s(p.comm.clone()),
+        fds: s(p.fds.to_string()),
+        threads: s(p.threads.to_string()),
+    }).collect();
+    ui.set_tm_fd_rows(ModelRc::new(VecModel::from(fd_rows)));
+    let disk_rows: Vec<DiskRow> = snap.disks.iter().map(|d| DiskRow {
+        mount: s(d.mount.clone()), fs: s(d.fs.clone()),
+        total: s(taskmgr::fmt_bytes(d.total_bytes)),
+        used: s(taskmgr::fmt_bytes(d.used_bytes)),
+        pct: if d.total_bytes > 0 { 100.0 * d.used_bytes as f32 / d.total_bytes as f32 } else { 0.0 },
+    }).collect();
+    ui.set_tm_disk_rows(ModelRc::new(VecModel::from(disk_rows)));
+
+        }
+        "tm-process" => {
+    // 进程表：搜索过滤 → 排序 → 限量，避免大表每次采样重建造成卡顿
+    let search = ui.get_tm_search().to_string().to_lowercase();
+    let mut ps = snap.processes.clone();
+    if !search.is_empty() {
+        ps.retain(|p| p.comm.to_lowercase().contains(&search)
+            || p.cmdline.to_lowercase().contains(&search)
+            || p.pid.to_string().contains(&search));
+    }
+    match ui.get_tm_sort() {
+        1 => ps.sort_by_key(|a| std::cmp::Reverse(a.mem_kb)),
+        2 => ps.sort_by_key(|p| p.pid),
+        _ => ps.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal)),
+    }
+    ps.truncate(120);
+    let rows: Vec<ProcessRow> = ps.iter().map(|p| ProcessRow {
+        pid: p.pid as i32, ppid: p.ppid as i32, name: s(p.comm.clone()),
+        cpu: s(format!("{:.1}%", p.cpu_pct)),
+        mem: s(taskmgr::fmt_bytes(p.mem_kb.saturating_mul(1024))),
+        threads: s(p.threads.to_string()), fds: s(p.fds.to_string()),
+        state: s(p.state_label.clone()), user: s(p.user.clone()),
+        cmdline: s(p.cmdline.clone()), protected: p.protected,
+    }).collect();
+    ui.set_tm_process_rows(ModelRc::new(VecModel::from(rows)));
+
+        }
+        "tm-connection" => {
+    let port = ui.get_tm_port().to_string();
+    let port = port.trim();
+    let mut conns: Vec<&taskmgr::Connection> = snap.connections.iter()
+        .filter(|c| port.is_empty()
+            || c.local.ends_with(&format!(":{port}"))
+            || c.remote.ends_with(&format!(":{port}")))
+        .collect();
+    conns.truncate(120);
+    let conn_rows: Vec<ConnRow> = conns.iter().map(|c| ConnRow {
+        proto: s(c.proto.clone()), local: s(c.local.clone()), remote: s(c.remote.clone()),
+        state: s(c.state.clone()), pid: c.pid.unwrap_or(0) as i32,
+        proc_name: s(c.comm.clone()),
+    }).collect();
+    ui.set_tm_conn_rows(ModelRc::new(VecModel::from(conn_rows)));
+        }
+        _ => {}
+    }
+    ui.set_tm_status(s(format!("每 2 秒自动刷新 · 第 {} 次采样 · {} 进程 / {} 连接", n, snap.process_count, snap.connections.len())));
+}
+
+/// 复用最近一次快照重绘（排序、端口筛选等不需要重新遍历 /proc）。
+fn tm_reapply(ui: &AppWindow) {
+    let snap = TM_LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(snap) = snap { apply_tm_snapshot(ui, snap, None); }
+}
+
+fn tm_select_process(ui: &AppWindow, pid: i32) {
+    ui.set_tm_selected_pid(pid);
+    let snap = TM_LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let text = snap.as_ref().and_then(|sn| sn.processes.iter().find(|p| p.pid as i32 == pid))
+        .map(|p| format!(
+            "PID {} · {} · 状态 {} · 父进程 {} · nice {} · CPU {:.1}% · 内存 {} · 线程 {} · FD {} · 用户 {}\n命令行：{}",
+            p.pid, p.comm, p.state_label, p.ppid, p.nice, p.cpu_pct,
+            taskmgr::fmt_bytes(p.mem_kb.saturating_mul(1024)), p.threads, p.fds, p.user,
+            if p.cmdline.is_empty() { "（内核线程或不可读）" } else { &p.cmdline },
+        ))
+        .unwrap_or_else(|| format!("PID {} 已不在最新采样结果中", pid));
+    ui.set_tm_selected_detail(s(text));
+}
+
+fn tm_terminate(ui: &AppWindow, pid: i32, mode: &str) {
+    if pid <= 0 {
+        show_toast(ui, "请先在进程表或连接表选中一个进程", 1);
+        return;
+    }
+    if pid == std::process::id() as i32 {
+        show_toast(ui, "不能结束本程序自身", 2);
+        return;
+    }
+    let mode = if mode == "kill" { "kill" } else { "term" };
+    let snap = TM_LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let found = snap.as_ref().and_then(|sn| sn.processes.iter().find(|p| p.pid as i32 == pid));
+    if found.is_some_and(|p| p.protected) {
+        show_toast(ui, "PID 1 或内核线程属于系统保护项，禁止结束", 2);
+        return;
+    }
+    let comm = found.map(|p| p.comm.clone()).unwrap_or_else(|| "未知进程".into());
+    let label = if mode == "kill" { "强制结束" } else { "结束" };
+    executor::run(ui, spec("任务管理器", &format!("{}进程 {}（{}）", label, pid, comm),
+        "向目标进程发送 SIGTERM（强制结束为 SIGKILL）；Helper 二次校验 PID 1、内核线程、系统保护名单与提权父进程。终止进程不可自动回滚，仅登记审计与回滚中心",
+        1,
+        format!("pkexec /usr/libexec/kylin-cleaner-helper terminate-process {} {} --execute", pid, mode),
+        ExecKind::Helper { action: "terminate-process", args: vec![pid.to_string(), mode.into()] }));
+}
+
+/// 立即采样一次（后台线程，避免阻塞 UI）。
+fn tm_refresh_now(weak: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        let snap = std::sync::Arc::new(taskmgr::sample());
+        TM_SAMPLES.fetch_add(1, Ordering::Relaxed);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                apply_tm_snapshot(&ui, snap, None);
+                show_toast(&ui, "已完成一次即时采样", 0);
+            }
+        });
+    });
+}
+
+/// 每 2 秒采样线程：始终维护 60 点历史，仅在任务管理器页面可见且开启自动刷新时更新属性。
+fn spawn_taskmgr(weak: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        let mut hist = TmHist::default();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            // 分类不可见时不遍历 /proc：清理、总览等页面不承担任务管理器采样开销
+            if !TM_ACTIVE.load(Ordering::Relaxed) { continue; }
+            let snap = std::sync::Arc::new(taskmgr::sample());
+            TM_SAMPLES.fetch_add(1, Ordering::Relaxed);
+            let v = tm_hist_values(&snap);
+            hist_push(&mut hist.cpu, v.0);
+            hist_push(&mut hist.mem, v.1);
+            hist_push(&mut hist.disk, v.2);
+            hist_push(&mut hist.net, v.3);
+            let h = hist.clone();
+            let w = weak.clone();
+            if slint::invoke_from_event_loop(move || {
+                let Some(ui) = w.upgrade() else { return; };
+                if !ui.get_active_page().to_string().starts_with("tm-") { return; }
+                if !ui.get_tm_auto() { return; }
+                apply_tm_snapshot(&ui, snap, Some(&h));
+            }).is_err() { break; }
+        }
+    });
 }

@@ -98,6 +98,7 @@ rustc:  1.100.1 / cargo 1.100.1
 | **oguzhaninan/Stacer**（活跃分支 QuentiumYT/Stacer） | C++ + Qt5/Qt6，GPL-3.0 | 功能全景参考：仪表盘、系统清理、进程管理、服务/启动项、软件卸载、APT 源管理；deepin/麒麟生态常见对照物 | https://github.com/QuentiumYT/Stacer |
 | **harry0703/MangoDisk** | Rust + Tauri 2，GPL-3.0 | Rust 磁盘清理+空间分析+应用卸载+启动项管理，强调"安全优先、清理前先看清占用"；证明 Rust 实现该品类可行 | https://github.com/harry0703/MangoDisk |
 | **DrizzleTime/Skiff** | Rust 桌面应用 | 风险分级（低风险 / 需确认 / 高风险）、清理前预演、清理记录、包管理瘦身，UI 交互设计参考 | https://github.com/DrizzleTime/Skiff |
+| **Ray-lea/Argus** | Rust + GPUI Kit，**AGPL-3.0-or-later**（Windows） | **任务管理器分类的 UI/信息架构参考**：顶部标签（进程/性能/服务/启动/连接/历史）、概况带 CPU/内存/磁盘/网络迷你曲线、可排序列的进程表、右侧详情面板与状态栏；进程/性能/历史回溯/连接与端口/文件占用的功能分层。仅借鉴交互与视觉范式，**不复用其代码、图标与素材**，指标口径按 Linux `/proc`、`/sys` 重新实现（见 §5.11） | https://github.com/Ray-lea/Argus |
 | **coatimundiapps/Lumina** | Python + PyQt6 | 面向 Deepin/UOS 的清理工具，每条规则 `safe=true/false`、高风险默认不勾选、孤儿目录清理前自动备份 | https://github.com/coatimundiapps/Lumina |
 | **sondertara/xc-compatible-builds** | 兼容构建 CI / Dockerfile | **麒麟 V10 桌面应用兼容构建实务**：明确基线 `glibc 2.31 + WebKitGTK 4.0`，提供 ELF 符号与依赖审计门禁（最高 GLIBC 需求 ≤ 基线），并列出 Tauri 2 在麒麟 V10 的 4.1 迁移坑 | https://github.com/sondertara/xc-compatible-builds |
 | **t1meshift/runlatch** | Rust（MIT），`runlatch-core` 库 + CLI | **启动项管理最佳架构参考**：用 trait `AutostartProvider` + `Registry` 统一 systemd unit、XDG `.desktop`、DE 专属会话配置，列出/启用/禁用接口一致，新增后端不改核心；可直接借鉴其 Provider 抽象并扩展麒麟 UKUI 场景 | https://github.com/t1meshift/runlatch |
@@ -243,6 +244,9 @@ kylin-cleaner/
 │ │  ● 启动项管理             │ │                                  │ │
 │ │  ● 系统服务管理           │ │                                  │ │
 │ │  ● 文件/目录搬家          │ │                                  │ │
+│ │  ─── 任务管理器 ────────  │ │                                  │ │
+│ │  ● 进程 / 性能            │ │                                  │ │
+│ │  ● 资源 / 连接            │ │  (4 页共用概况带迷你曲线)        │ │
 │ │  ──────────────────────  │ │                                  │ │
 │ │  ● 操作日志与回滚中心     │ │                                  │ │
 │ └──────────────────────────┘ └──────────────────────────────────┘ │
@@ -287,6 +291,10 @@ kylin-cleaner/
 | 文件搬家 | 「浏览…」选源 / 选目标 /「执行搬家」+ 拓扑每行「设为目标」 | `open_picker` / `migrate_preview` / `migrate_select_target` | Helper `migrate <src> <dst> --execute`，同设备 rename、跨设备 rsync 保留源；源走目录+文件模式，目标走仅目录模式 |
 | 日志与回滚 | 「刷新日志」「打开回滚中心」「立即回滚」 | `refresh_logs` / `open_rollback_center` / `rollback` | 只读显示审计日志末 30 行；回滚走 `restore-snapshot latest --execute` |
 | 底部状态条 | 「回滚中心」 | `open_rollback_center` | 任意页面进入最近 50 个操作与「立即回滚」 |
+| 任务管理器·进程 | 搜索 / 按 CPU / 按内存 / 刷新 / 自动刷新开关 /「结束所选」/「强制结束」 | `tm_refresh` / `tm_set_sort` / `tm_select_process` / `tm_terminate` | 每 2 秒只读采样 `/proc`；结束进程经 Helper `terminate-process <pid> term|kill --execute`，不可自动回滚 |
+| 任务管理器·性能 | 「刷新采样」+ 自动刷新开关 | `tm_refresh` | 概况带曲线、每核心占用条、CPU 频率/温度、内存构成、磁盘与网络速率（只读） |
+| 任务管理器·资源 | 「刷新采样」 | `tm_refresh` | FD/线程/连接总数、FD 占用 Top 8、分区容量进度条（只读） |
+| 任务管理器·连接 | 端口筛选 /「按端口查找」/「清除」/「刷新」/「结束所选进程」 | `tm_apply_filter` / `tm_refresh` / `tm_select_process` / `tm_terminate` | `/proc/net/{tcp,tcp6,udp,udp6}` + inode→pid 反查；点击行选中进程后按白名单 Helper 结束，不做断开连接的内核操作 |
 | 关闭窗口 | 窗口关闭按钮（自动） | `on_close_requested` | 自动最小化到任务栏托盘常驻，不提供单独的「托盘」按钮（见 §5.9） |
 
 审查方法：`app.slint` 声明的回调与 `main.rs` 的 `on_*` 绑定逐一比对，`set_theme` 由 Slint 内部 handler 处理（Rust 侧 `invoke_set_theme` 调用），无遗漏、无多余绑定。
@@ -373,13 +381,39 @@ kylin-cleaner/
 
 - **记录内容**：`#id · 本地时间 HH:MM:SS · 模块 · 标题 · 状态 · 风险 · 命令 · 说明`。状态分级着色：执行成功/已完成（绿）、执行中（黄）、执行失败/部分失败/已拦截（红）。`VecDeque` 最新在前，超过 50 条自动丢弃最旧；`push_limited` 有单元测试覆盖 60→50 的裁剪与顺序。
 - **记录挂点**：`executor::run` 统一登记「执行中」，完成后 `oplog::finish` 落定状态并追加「执行结果」段落（命令、退出码、Helper 输出、审计位置）；保护名单拦截、一键体检完成、ELF 诊断、刷新日志、选择目标挂载等也经 `thread_local` 登记。界面记录不落盘，持久化由 root Helper 的 `/var/log/kylin-cleaner/audit.log` 与用户级 `$HOME/.local/share/kylin-cleaner/audit.log` 负责。
-- **真实执行链**：`pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute`，由 `/usr/share/polkit-1/actions/org.kylin.cleaner.policy` 授权；Helper 以 root 校验白名单，当前动作集为 `drop-caches`、`systemd-{start,stop,enable,disable}`、`trash-path`、`apt-remove`、`migrate`、`sigchld`、`restore-snapshot`，全部固定参数、绝不接收任意 shell 命令，**不带 `--execute` 即 DRY-RUN**。用户级可逆动作（XDG 启动项覆盖、用户目录文件移入 XDG 回收站、只读修复评估）由 `crates/gui/src/executor.rs` 在当前用户态完成，无需提权。
+- **真实执行链**：`pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute`，由 `/usr/share/polkit-1/actions/org.kylin.cleaner.policy` 授权；Helper 以 root 校验白名单，当前动作集为 `drop-caches`、`systemd-{start,stop,enable,disable}`、`trash-path`、`trash-paths`、`apt-remove`、`migrate`、`sigchld`、`terminate-process`、`restore-snapshot`，全部固定参数、绝不接收任意 shell 命令，**不带 `--execute` 即 DRY-RUN**。用户级可逆动作（XDG 启动项覆盖、用户目录文件移入 XDG 回收站、只读修复评估）由 `crates/gui/src/executor.rs` 在当前用户态完成，无需提权。
 - **Helper 发现与失败分类**（修复「内存释放报错」「系统Helper未安装」）：`resolve_helper()` 返回 `(路径, HelperSource)`，依次取 `KYLIN_CLEANER_HELPER`（受限开发验证模式，直接执行）、已安装的 `/usr/libexec/kylin-cleaner-helper`、**与 GUI 同目录的构建产物**；后两者经 `pkexec` 提权，未安装专属策略时由 polkit 默认 exec 规则弹管理员授权窗口，用户输入密码即可真实执行，**源码直接运行不再被「系统 Helper 未安装」阻塞**。三者皆无才给中文 Toast 并在回滚中心详情附安装命令，不再让 pkexec 抛英文 `Error accessing ... No such file or directory`(rc=127)。非零退出由 `classify_helper_failure()` 分为「Helper 未安装/不可执行」「polkit 授权取消」「保护名单或权限拦截」「其它失败」四类。授权窗口需人工输密码，故 `wait_output()` 以 180 秒超时 + `kill` 兜底，`busy-hint` 在需要 pkexec 时显示「若弹出管理员授权窗口，请输入密码后继续」，避免 Loading 无限挂起或误判卡死。正式固定安装可执行 `sudo bash scripts/install_helper.sh`（图形环境亦可 `pkexec bash /绝对路径/clean/scripts/install_helper.sh`，pkexec 会切换工作目录故须绝对路径），安装 Helper、polkit 策略、desktop/图标并创建日志与备份目录；装后走 `auth_admin_keep` 可缓存授权。已在本机实测安装成功并以 `pkexec /usr/libexec/kylin-cleaner-helper drop-caches 1 --execute` 端到端执行（rc=0，审计日志有 `helper EXEC drop-caches level=1`）。
 - **drop-caches 健壮性**：Helper 先固定调用 `sync`，写 `/proc/sys/vm/drop_caches` 失败改为 `deny()` 友好拒绝并写审计（原 `.expect()` 会 panic 输出 Rust 栈信息）；级别仍只允许 1/2/3。
 - **备份与回滚**：变更前在 `/var/backups/kylin-cleaner/<ts>/` 生成 `manifest.tsv` 与状态快照（`*.state` / `dpkg-status.txt`）；中心选中记录点「立即回滚」，或「日志与回滚」页点「立即回滚」，均调用 `restore-snapshot latest --execute` 按 manifest 逆序恢复；用户目录文件也可从 XDG 回收站还原。跨设备搬家保留源观察，绝不静默删源。
 - **调试开关**：`KYLIN_CLEANER_ROLLBACK=1` 直达中心、`KYLIN_CLEANER_FILL_OPS=N` 填充演示记录核验上限与滚动、`KYLIN_CLEANER_EXEC=1` 触发一次安全只读执行、`KYLIN_CLEANER_HELPER=<本地 Helper 路径>` + `KYLIN_CLEANER_DEV_LOCAL=1` 进入受限用户态验证模式，配合 `KYLIN_CLEANER_DARK` / `KYLIN_CLEANER_PAGE` / `KYLIN_CLEANER_ALLOW_MULTI` 用于自动化截图。已实机核验亮/暗两套：50/50 计数、列表滚动、选中详情与状态变更均正确，无亮色残留或文字溢出。
 
 ---
+
+### 5.11 任务管理器分类（信创适配，参考 Argus 信息架构）
+
+用户要求把任务管理器作为独立分类纳入本工具，并补齐进程、性能、资源、连接等能力。Argus 是 AGPL-3.0 的 Windows 任务管理器（Rust + GPUI Kit），本项目**只参考其信息架构与视觉范式**（顶部概况带 + 迷你曲线 + 可排序表格 + 状态栏），不引入其代码/资源；所有读数改为麒麟 V10 / UOS 的 `/proc`、`/sys` 口径，由 `crates/core/src/taskmgr.rs` 一次性 `sample()` 采集。
+
+**导航**：侧边栏新增「任务管理器」分组（进程 / 性能 / 资源 / 连接 4 页），4 页共用顶部概况带（CPU / 内存 / 磁盘 / 网络 4 张卡，各带最近 60 次采样的迷你曲线柱状图），色值全部走 `AppTheme`，亮暗双主题适配。
+
+**指标口径（依据内核接口，非 Windows 计数）**
+
+| 指标 | 数据源 | 口径 |
+|---|---|---|
+| CPU 总/每核 | `/proc/stat` | 两次采样 `1 - Δidle/Δtotal`，idle 含 iowait |
+| 进程 CPU | `/proc/<pid>/stat` utime+stime | `(Δticks / 100) / Δ秒 × 100`，多核可 >100% |
+| 内存 | `/proc/meminfo` | 已用 = MemTotal − MemAvailable；缓存/缓冲/swap 单列 |
+| 进程内存 | `/proc/<pid>/status` VmRSS | 常驻集（含共享页，非 Windows 专用工作集） |
+| 网络速率 | `/proc/net/dev` | 排除 `lo`，`Δbytes/Δ秒` |
+| 磁盘速率 | `/proc/diskstats` | `Δsectors × 512 / Δ秒`，排除 loop/ram |
+| 连接 | `/proc/net/{tcp,tcp6,udp,udp6}` + `/proc/<pid>/fd` | inode → `socket:[inode]` 反查所属进程；IPv4 小端 hex、IPv6 4 组小端 hex |
+| 温度/频率 | `/sys/class/thermal`、`cpufreq` | 缺失显示「不可用」，不做硬件探测写入 |
+| 分区容量 | `df -P -B1` | 排除 tmpfs/devtmpfs |
+
+**4 页功能**：进程页（搜索、按 CPU/内存排序、选中详情含命令行、结束所选/强制结束、自动刷新开关）；性能页（每核心占用条、CPU 频率/温度、内存构成与 swap、磁盘/网络速率、负载与运行时间）；资源页（进程/线程/FD/连接/监听端口总数、FD 占用 Top 8、分区容量进度条）；连接页（协议/本地/远端/状态/PID/进程表、端口筛选、点行选中进程后结束）。
+
+**执行链与边界**：唯一写操作是「结束进程」——`terminate-process <pid> <term|kill>` 经 `executor::run` 走白名单 Helper `terminate-process <pid> <term|kill> --execute`，固定信号（SIGTERM=15 / SIGKILL=9），Helper 二次校验 PID 1、内核线程（ppid=2）、系统保护名单、Helper 自身与 pkexec 提权父进程；**终止进程不可自动回滚，只登记审计与回滚中心**（详情明确写出）。麒麟下「断开单条连接」需内核能力（tcpkill/iptables），本版只做只读定位与结束所属进程，不做破坏性断链。采样线程每 **2 秒**一次（信创机型省资源），仅在任务管理器分类可见时才遍历 `/proc`，自动刷新开启时更新属性；`tm_reapply()` 复用 `TM_LAST` 快照供排序/筛选/切页即时重绘；`/etc/passwd` 每次采样只解析一次，进程表限 120 行、连接表限 120 行，**按当前页面按需构建模型**。
+
+**核验**：`KYLIN_CLEANER_PAGE=tm-process|tm-performance|tm-resource|tm-connection` 直达，`KYLIN_CLEANER_TM_SEQ=<秒>` 单实例轮播 4 页用于自动化截图（Wayland 会话下 xdotool 无法操作原生窗口）；`taskmgr::tests` 覆盖 `/proc/<pid>/stat` 括号 comm 解析、IPv4/IPv6 地址转换、TCP 状态映射、CPU 差值、内存口径与首次采样快照。四页与亮暗主题均实机核验。
 
 ## 6. 八大功能详细设计
 

@@ -12,6 +12,7 @@ pub mod mounts;
 pub mod deb_doctor;
 pub mod policy;
 pub mod plan;
+pub mod taskmgr;
 
 use serde::{Deserialize, Serialize};
 
