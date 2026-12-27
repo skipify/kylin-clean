@@ -1,0 +1,13 @@
+[package]
+name = "kylin-cleaner-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kylin-cleaner-cli"
+path = "src/main.rs"
+
+[dependencies]
+kylin-cleaner-core.workspace = true
+serde_json.workspace = true

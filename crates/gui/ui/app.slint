@@ -1,0 +1,813 @@
+// KylinCleaner 声明式 UI（Slint 1.19）
+// 设计核心：可视化、可撤销、风险三级、一键体检；UI 与 core 逻辑彻底分离。
+
+import { Button, Switch, LineEdit, ScrollView, Palette, Spinner } from "std-widgets.slint";
+
+export global AppTheme {
+    in-out property <bool> dark: false;
+
+    in-out property <color> bg: dark ? #14181f : #f4f6fa;
+    in-out property <color> panel: dark ? #1d232d : #ffffff;
+    in-out property <color> panel-alt: dark ? #252c38 : #f8fafc;
+    in-out property <color> border: dark ? #303a49 : #e3e8f0;
+    in-out property <color> text: dark ? #e8edf5 : #1e2736;
+    in-out property <color> text-muted: dark ? #98a4b8 : #64748b;
+    in-out property <color> accent: dark ? #4f9cf9 : #2563eb;
+    in-out property <color> accent-soft: dark ? #1e3352 : #e8f0fe;
+    in-out property <color> sidebar: dark ? #10151c : #eef2f8;
+    // 风险前景色在暗色下提亮，保证 WCAG AA 对比度
+    in-out property <color> low: dark ? #34d399 : #12996d;
+    in-out property <color> low-bg: dark ? #12352c : #e6f7f0;
+    in-out property <color> medium: dark ? #fbbf24 : #c4770a;
+    in-out property <color> medium-bg: dark ? #3b2c15 : #fdf3e2;
+    in-out property <color> high: dark ? #f87171 : #d64545;
+    in-out property <color> high-bg: dark ? #3d1e20 : #fdeaea;
+}
+
+export struct AdviceItem {
+    module: string,
+    title: string,
+    detail: string,
+    estimate: string,
+    risk: string,
+    risk-level: int,
+    command: string,
+    needs-root: bool,
+}
+
+export struct FileRow {
+    path: string,
+    size: string,
+    days: string,
+    risk: string,
+    risk-level: int,
+}
+
+// 缓存候选项（含路径与风险），供「执行缓存清理」直接取用，避免点击时再遍历磁盘
+export struct CacheRow {
+    name: string,
+    path: string,
+    risk-level: int,
+}
+
+// 僵尸进程明细：逐个勾选后批量结束，保护项不可选
+export struct ZombieRow {
+    pid: int,
+    ppid: int,
+    comm: string,
+    parent-comm: string,
+    advice: string,
+    selected: bool,
+    protected: bool,
+}
+
+export struct ServiceRow {
+    unit: string,
+    active: string,
+    enabled: string,
+    description: string,
+    protected: bool,
+}
+
+export struct AutostartRow {
+    name: string,
+    source: string,
+    exec: string,
+    enabled: bool,
+    protected: bool,
+}
+
+export struct MountRow {
+    device: string,
+    mountpoint: string,
+    size: string,
+    avail: string,
+    fstype: string,
+    noauto: bool,
+}
+
+export struct PackageRow {
+    name: string,
+    version: string,
+    size: string,
+    suggestion: string,
+    protected: bool,
+}
+
+// 回滚中心的操作记录：最新在前，由 Rust 侧限制最多保留 50 条
+export struct OperationRow {
+    id: int,
+    time: string,
+    module: string,
+    title: string,
+    status: string,
+    status-level: int,
+    risk-level: int,
+    command: string,
+    detail: string,
+}
+
+component Card inherits Rectangle {
+    in property <length> pad: 16px;
+    background: AppTheme.panel;
+    border-width: 1px;
+    border-color: AppTheme.border;
+    border-radius: 12px;
+    VerticalLayout {
+        padding: pad;
+        spacing: 10px;
+        @children
+    }
+}
+
+component InfoBox inherits Rectangle {
+    in property <length> pad: 14px;
+    in property <length> min-h: 0px;
+    in property <color> bg: AppTheme.panel-alt;
+    in property <color> border-c: AppTheme.border;
+    background: bg;
+    border-width: 1px;
+    border-color: border-c;
+    border-radius: 8px;
+    VerticalLayout { padding: pad; min-height: min-h; alignment: start; @children }
+}
+
+component Badge inherits Rectangle {
+    in property <string> label;
+    in property <color> fg;
+    in property <color> bg;
+    background: bg;
+    border-radius: 6px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text { text: root.label; color: fg; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+// 自定义复选框：不依赖 std-widgets 主题，亮暗色均由 AppTheme 驱动
+component CheckTile inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> can-check: true;
+    callback toggled();
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.checked ? AppTheme.accent : AppTheme.border;
+    background: root.checked ? AppTheme.accent : AppTheme.panel-alt;
+    opacity: root.can-check ? 1 : 0.4;
+    Text { text: "✓"; font-size: 12px; color: #ffffff;
+        horizontal-alignment: center; vertical-alignment: center; visible: root.checked; }
+    if root.can-check : TouchArea { clicked => { root.toggled(); } }
+}
+
+// 风险徽章：前景/背景全部由 AppTheme 驱动，亮暗主题自动适配
+component RiskBadge inherits Rectangle {
+    in property <string> label;
+    in property <int> level;
+    background: level == 0 ? AppTheme.low-bg : level == 1 ? AppTheme.medium-bg : AppTheme.high-bg;
+    border-radius: 6px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text { text: root.label;
+            color: level == 0 ? AppTheme.low : level == 1 ? AppTheme.medium : AppTheme.high;
+            font-size: 12px; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+component NavButton inherits TouchArea {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> selected;
+    height: 40px;
+    Rectangle {
+        background: root.selected ? AppTheme.accent-soft : transparent;
+        border-radius: 8px;
+        HorizontalLayout {
+            padding-left: 14px;
+            spacing: 10px;
+            Text { text: root.icon; font-size: 16px; color: root.selected ? AppTheme.accent : AppTheme.text-muted; vertical-alignment: center; width: 22px; }
+            Text { text: root.label; font-size: 14px; font-weight: root.selected ? 700 : 500; color: root.selected ? AppTheme.accent : AppTheme.text; vertical-alignment: center; }
+        }
+    }
+}
+
+component StatCard inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <string> sub;
+    in property <color> accent;
+    VerticalLayout {
+        spacing: 4px;
+        Text { text: root.title; font-size: 13px; color: AppTheme.text-muted; }
+        Text { text: root.value; font-size: 25px; font-weight: 700; color: root.accent; }
+        Text { text: root.sub; font-size: 12px; color: AppTheme.text-muted; }
+    }
+}
+
+export component AppWindow inherits Window {
+    width: 1440px;
+    height: 900px;
+    title: "KylinCleaner · 麒麟 / UOS 系统清理与优化";
+    background: AppTheme.bg;
+    // 全局基准字号 12px → 13px（增大 1 个字号），std-widgets 的 Button/Switch 等
+    // 继承该值；自定义 Text 的显式 font-size 也已同步全部 +1px。
+    default-font-size: 13px;
+    init => { Palette.color-scheme = ColorScheme.light; }
+
+    // ===== 状态属性（由 Rust 侧填充） =====
+    in-out property <string> env-summary;
+    in-out property <string> status-message: "准备就绪 · 点击「一键体检」开始";
+    in-out property <string> active-page: "overview";
+    in-out property <string> mem-total;
+    in-out property <string> mem-used;
+    in-out property <string> mem-reclaim;
+    in-out property <float> mem-used-pct;
+    in-out property <float> mem-cache-pct;
+    in-out property <int> zombie-count;
+    in-out property <int> service-count;
+    in-out property <int> autostart-count;
+    in-out property <int> package-count;
+    in-out property <string> cache-total;
+    in-out property <string> boot-time;
+
+    in property <[AdviceItem]> advice-items;
+    in property <[FileRow]> file-rows;
+    in property <[ServiceRow]> service-rows;
+    in property <[AutostartRow]> autostart-rows;
+    in property <[MountRow]> mount-rows;
+    in property <[PackageRow]> package-rows;
+    in property <[string]> cache-lines;
+    in-out property <[CacheRow]> cache-rows;
+
+    in-out property <string> diagnosis-text: "拖入或选择一个 ELF / deb 文件进行 GLIBC 符号诊断";
+    in-out property <string> diag-input: "/bin/ls";
+    in-out property <[ZombieRow]> zombie-rows;
+    in-out property <int> zombie-selected-count: 0;
+    in-out property <string> log-text: "尚未读取审计日志，点击「刷新日志」查看。";
+    in-out property <string> migrate-source: "";
+    in-out property <string> migrate-target: "";
+
+    // ===== 操作反馈：Loading 遮罩 + Toast 通知条 =====
+    in-out property <bool> busy: false;
+    in-out property <string> busy-text: "正在处理…";
+    in-out property <string> busy-hint: "正在处理，请勿重复点击";
+    in-out property <bool> toast-open: false;
+    in-out property <string> toast-text: "";
+    in-out property <int> toast-level: 0;   // 0 成功 / 1 需确认 / 2 警告
+    in-out property <int> toast-id: 0;      // 防止旧定时器误关新通知
+
+    // ===== 回滚中心：最近操作记录（上限 50 条）+ 执行结果 / 立即回滚 =====
+    in property <[OperationRow]> operation-rows;
+    in-out property <bool> rollback-center-open: false;
+    in-out property <int> operation-selected: -1;
+    in-out property <string> operation-count-text: "0 / 50";
+    in-out property <string> operation-detail: "从左侧选择一条操作，查看命令、执行路径与回滚方式。";
+
+    // ===== 回调（Rust 侧绑定） =====
+    callback refresh();
+    callback run-check();
+    callback select-page(string);
+    callback execute-advice(int);   // 总览建议行：点击即执行
+    callback drop-caches(int);
+    callback service-action(string, string);
+    callback autostart-toggle(string, bool);
+    callback diagnose-file(string);
+    callback migrate-preview();
+    // 各功能模块的操作入口：点击即执行，统一经白名单 Helper / 用户级可逆动作
+    // 僵尸进程三步交互：扫描 → 勾选（全选/全不选/逐个）→ 结束所选
+    callback zombie-scan();
+    callback zombie-select-all();
+    callback zombie-select-none();
+    callback zombie-toggle(int);
+    callback zombie-kill-selected();
+    callback clean-cache-plan();
+    callback file-plan(int);
+    callback package-plan(int);
+    callback deb-fix-plan();
+    callback migrate-select-target(int);
+    callback refresh-logs();
+    callback rollback();
+    callback close-toast();
+    // 回滚中心：打开/关闭、选中记录、按记录立即回滚
+    callback open-rollback-center();
+    callback close-rollback-center();
+    callback select-operation(int);
+    callback rollback-operation(int);
+    // 关闭窗口即自动最小化到任务栏托盘（见 main.rs on_close_requested），
+    // 界面不提供单独的托盘按钮；托盘菜单可恢复主界面或退出。
+    // 主题统一入口：界面按钮与 Rust 侧（环境变量/系统偏好）都经此切换，
+    // 保证 AppTheme 自定义色板与 std-widgets 的 Palette 始终同步。
+    callback set-theme(bool);
+    set-theme(v) => {
+        AppTheme.dark = v;
+        Palette.color-scheme = v ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ===== 顶部 Header =====
+        Rectangle {
+            height: 60px;
+            background: AppTheme.panel;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 14px;
+                Rectangle { width: 32px; height: 32px; background: AppTheme.accent; border-radius: 8px;
+                    Text { text: "K"; color: AppTheme.dark ? #10151c : white; font-size: 19px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                VerticalLayout {
+                    Text { text: "KylinCleaner"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                    Text { text: "麒麟 / UOS 系统清理与优化"; font-size: 11px; color: AppTheme.text-muted; }
+                }
+                Rectangle { width: 1px; background: AppTheme.border; }
+                Text { text: root.env-summary; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; overflow: elide; }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "一键体检"; min-width: 100px; clicked => { root.run-check(); } }
+                Button { text: AppTheme.dark ? "☀ 亮色" : "☾ 暗色"; min-width: 78px; clicked => { root.set-theme(!AppTheme.dark); } }
+                Button { text: "↻"; min-width: 40px; clicked => { root.refresh(); } }
+            }
+        }
+
+        // ===== 主体：侧边栏 + 内容区 =====
+        HorizontalLayout {
+            spacing: 0px;
+            Rectangle {
+                width: 196px;
+                background: AppTheme.sidebar;
+                VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                Text { text: "总览"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                NavButton { label: "健康总览"; icon: "◈"; selected: root.active-page == "overview"; clicked => { root.select-page("overview"); } }
+                Rectangle { height: 1px; background: AppTheme.border; }
+                Text { text: "清理与优化"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                NavButton { label: "内存释放"; icon: "▤"; selected: root.active-page == "memory"; clicked => { root.select-page("memory"); } }
+                NavButton { label: "僵尸进程"; icon: "⚠"; selected: root.active-page == "process"; clicked => { root.select-page("process"); } }
+                NavButton { label: "大文件与垃圾"; icon: "▣"; selected: root.active-page == "files"; clicked => { root.select-page("files"); } }
+                NavButton { label: "不常用软件"; icon: "▦"; selected: root.active-page == "packages"; clicked => { root.select-page("packages"); } }
+                NavButton { label: "deb / libc 修复"; icon: "✚"; selected: root.active-page == "deb"; clicked => { root.select-page("deb"); } }
+                Rectangle { height: 1px; background: AppTheme.border; }
+                Text { text: "系统管理"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                NavButton { label: "启动项管理"; icon: "⚡"; selected: root.active-page == "autostart"; clicked => { root.select-page("autostart"); } }
+                NavButton { label: "系统服务"; icon: "⚙"; selected: root.active-page == "services"; clicked => { root.select-page("services"); } }
+                NavButton { label: "文件搬家"; icon: "⇄"; selected: root.active-page == "migrate"; clicked => { root.select-page("migrate"); } }
+                Rectangle { vertical-stretch: 1; }
+                NavButton { label: "日志与回滚"; icon: "↺"; selected: root.active-page == "logs"; clicked => { root.select-page("logs"); } }
+                }
+            }
+
+            // ===== 内容区 =====
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 14px;
+                        padding-right: 6px;
+
+                        // ---------- 总览 ----------
+                        if root.active-page == "overview" : VerticalLayout {
+                            spacing: 14px;
+                            HorizontalLayout { spacing: 14px;
+                                StatCard { title: "内存可回收"; value: root.mem-reclaim; sub: "应用占用 " + root.mem-used + " / " + root.mem-total; accent: AppTheme.accent; horizontal-stretch: 1; }
+                                StatCard { title: "可清理缓存"; value: root.cache-total; sub: "默认回收站可还原"; accent: AppTheme.low; horizontal-stretch: 1; }
+                                StatCard { title: "僵尸 / 自启 / 服务"; value: root.zombie-count + " / " + root.autostart-count + " / " + root.service-count; sub: "开机耗时 " + root.boot-time; accent: AppTheme.medium; horizontal-stretch: 1; }
+                            }
+
+                            Card {
+                                HorizontalLayout { spacing: 10px;
+                                    Text { text: "内存构成"; font-size: 15px; font-weight: 700; color: AppTheme.text; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: "应用占用 " + root.mem-used-pct + "% · 可回收缓存 " + root.mem-cache-pct + "%"; font-size: 12px; color: AppTheme.text-muted; }
+                                }
+                                Rectangle { height: 18px; border-radius: 9px; background: AppTheme.panel-alt; clip: true;
+                                    Rectangle { x: 0px; y: 0px; height: 18px; width: parent.width * root.mem-used-pct / 100.0; background: AppTheme.accent; }
+                                    Rectangle { x: parent.width * root.mem-used-pct / 100.0; y: 0px; height: 18px; width: parent.width * root.mem-cache-pct / 100.0; background: AppTheme.low; }
+                                }
+                                HorizontalLayout { spacing: 16px;
+                                    Rectangle { width: 10px; height: 10px; background: AppTheme.accent; border-radius: 3px; }
+                                    Text { text: "应用占用（不可清理）"; font-size: 12px; color: AppTheme.text-muted; }
+                                    Rectangle { width: 10px; height: 10px; background: AppTheme.low; border-radius: 3px; }
+                                    Text { text: "buff/cache（可回收）"; font-size: 12px; color: AppTheme.text-muted; }
+                                }
+                            }
+
+                            Card {
+                                HorizontalLayout { spacing: 10px;
+                                    Text { text: "一键体检建议"; font-size: 15px; font-weight: 700; color: AppTheme.text; }
+                                    Badge { label: "低风险 默认勾选"; fg: AppTheme.low; bg: AppTheme.low-bg; }
+                                    Badge { label: "需确认"; fg: AppTheme.medium; bg: AppTheme.medium-bg; }
+                                    Badge { label: "高风险 锁定"; fg: AppTheme.high; bg: AppTheme.high-bg; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Button { text: "重新扫描"; clicked => { root.run-check(); } }
+                                }
+                                for item[i] in root.advice-items : Rectangle {
+                                    background: AppTheme.panel-alt;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: AppTheme.border;
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        spacing: 12px;
+                                        RiskBadge { label: item.risk; level: item.risk-level; }
+                                        VerticalLayout { horizontal-stretch: 1; spacing: 2px;
+                                            Text { text: item.title; font-size: 14px; font-weight: 600; color: AppTheme.text; }
+                                            Text { text: item.detail; font-size: 12px; color: AppTheme.text-muted; }
+                                        }
+                                        Text { text: item.estimate; font-size: 13px; font-weight: 600; color: AppTheme.text; vertical-alignment: center; }
+                                        Button { text: "执行"; clicked => { root.execute-advice(i); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 内存释放 ----------
+                        if root.active-page == "memory" : Card {
+                            Text { text: "内存释放"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "总内存 " + root.mem-total + " · 应用占用 " + root.mem-used + " · 可回收 buff/cache " + root.mem-reclaim; font-size: 14px; color: AppTheme.text-muted; }
+                            Rectangle { height: 22px; border-radius: 11px; background: AppTheme.panel-alt; clip: true;
+                                Rectangle { x: 0px; y: 0px; height: 22px; width: parent.width * root.mem-used-pct / 100.0; background: AppTheme.accent; }
+                                Rectangle { x: parent.width * root.mem-used-pct / 100.0; y: 0px; height: 22px; width: parent.width * root.mem-cache-pct / 100.0; background: AppTheme.low; }
+                            }
+                            Text { text: "说明：Linux 的 buff/cache 是可回收的文件缓存，清理后可能短暂影响文件读取性能；不会释放应用已占用的内存，也无需写入 swap 归零。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            // 紧凑按钮行：vertical-stretch:0 防止被卡片纵向拉高，
+                            // 右侧 spacer 吃掉剩余宽度，按钮按文字内容自适应而非均分整行
+                            HorizontalLayout { spacing: 8px; vertical-stretch: 0;
+                                Button { text: "级别 1 · 仅 PageCache"; clicked => { root.drop-caches(1); } }
+                                Button { text: "级别 2 · dentry/inode"; clicked => { root.drop-caches(2); } }
+                                Button { text: "级别 3 · 全部缓存"; clicked => { root.drop-caches(3); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Text { text: "点击即执行：经 pkexec 白名单 root Helper 与 polkit 授权，写入审计日志并支持回滚。"; font-size: 12px; color: AppTheme.text-muted; }
+                            // 吸收卡片下方空白，避免 VerticalLayout 把上方元素（含按钮行）均分拉伸
+                            Rectangle { vertical-stretch: 1; }
+                        }
+
+                        // ---------- 僵尸进程：扫描 → 勾选 → 结束所选 ----------
+                        if root.active-page == "process" : Card {
+                            Text { text: "僵尸进程处置（当前 " + root.zombie-count + " 个）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "① 重新扫描 → ② 勾选要结束的僵尸（全选 / 全不选 / 逐个选择）→ ③ 点击「结束所选进程」。僵尸已退出、无法直接 kill，实际执行的是向选中项的父进程发送 SIGCHLD 促其 waitpid() 回收；PID 1 与 KYSEC 保护进程自动置灰不可选。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            if root.zombie-count == 0 : InfoBox { bg: AppTheme.low-bg; border-c: AppTheme.low-bg;
+                                Text { text: "✓ 当前无僵尸进程，系统状态良好"; font-size: 14px; color: AppTheme.low; } }
+                            InfoBox { pad: 10px; min-h: 90px; vertical-stretch: 1;
+                                Text { text: "僵尸明细（已选 " + root.zombie-selected-count + " 项）"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; }
+                                for z[idx] in root.zombie-rows : Rectangle {
+                                    background: AppTheme.panel-alt; border-radius: 6px;
+                                    HorizontalLayout { padding: 8px; spacing: 8px;
+                                        CheckTile { checked: z.selected; can-check: !z.protected;
+                                            toggled => { root.zombie-toggle(idx); } }
+                                        VerticalLayout { horizontal-stretch: 1; spacing: 2px;
+                                            Text { text: "PID " + z.pid + " · " + z.comm; font-size: 13px; font-weight: 600; color: AppTheme.text; }
+                                            Text { text: "父进程 " + z.ppid + " (" + z.parent-comm + ") · " + z.advice; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+                                        }
+                                        if z.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout { spacing: 10px; vertical-stretch: 0;
+                                Button { text: "重新扫描"; clicked => { root.zombie-scan(); } }
+                                Button { text: "全选"; clicked => { root.zombie-select-all(); } }
+                                Button { text: "全不选"; clicked => { root.zombie-select-none(); } }
+                                Text { text: "已选 " + root.zombie-selected-count + " 项"; font-size: 13px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                                Button { text: "结束所选进程"; enabled: root.zombie-selected-count > 0; clicked => { root.zombie-kill-selected(); } }
+                            }
+                        }
+
+                        // ---------- 大文件与垃圾 ----------
+                        if root.active-page == "files" : VerticalLayout {
+                            spacing: 14px;
+                            Card {
+                                Text { text: "缓存与垃圾（合计 " + root.cache-total + "）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                                for line in root.cache-lines : Text { text: line; font-size: 13px; color: AppTheme.text; }
+                                HorizontalLayout { spacing: 10px;
+                                    Button { text: "执行缓存清理"; clicked => { root.clean-cache-plan(); } }
+                                    Badge { label: "低风险项默认勾选"; fg: AppTheme.low; bg: AppTheme.low-bg; }
+                                }
+                            }
+                            Card {
+                                Text { text: "主目录大文件 Top 20（≥ 50 MiB，只读扫描）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                                HorizontalLayout { padding: 6px;
+                                    Text { text: "路径"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                    Text { text: "大小"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 90px; }
+                                    Text { text: "修改"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 70px; }
+                                    Text { text: "风险"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 70px; }
+                                    Text { text: "操作"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 80px; }
+                                }
+                                for f[idx] in root.file-rows : Rectangle {
+                                    background: AppTheme.panel-alt; border-radius: 6px;
+                                    HorizontalLayout { padding: 7px; spacing: 6px;
+                                        Text { text: f.path; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                        Text { text: f.size; font-size: 12px; font-weight: 600; color: AppTheme.text; width: 90px; }
+                                        Text { text: f.days + " 天前"; font-size: 12px; color: AppTheme.text-muted; width: 70px; }
+                                        RiskBadge { label: f.risk; level: f.risk-level; }
+                                        Button { text: "移入回收站"; min-width: 80px; clicked => { root.file-plan(idx); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 不常用软件 ----------
+                        if root.active-page == "packages" : Card {
+                            Text { text: "已安装软件包（按体积排序，共 " + root.package-count + " 项）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "保护 kylin-* / ukui-* / dde-* / libc6 等系统元包；点击「执行卸载」前先模拟依赖并备份 dpkg 状态快照。"; font-size: 12px; color: AppTheme.text-muted; }
+                            for p[idx] in root.package-rows : Rectangle {
+                                background: AppTheme.panel-alt; border-radius: 6px;
+                                HorizontalLayout { padding: 7px; spacing: 8px;
+                                    Text { text: p.name; font-size: 13px; font-weight: 600; color: AppTheme.text; width: 220px; overflow: elide; }
+                                    Text { text: p.version; font-size: 12px; color: AppTheme.text-muted; width: 130px; overflow: elide; }
+                                    Text { text: p.size; font-size: 12px; color: AppTheme.text; width: 90px; }
+                                    Text { text: p.suggestion; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                    if p.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
+                                    Button { text: "执行卸载"; min-width: 90px; enabled: !p.protected; clicked => { root.package-plan(idx); } }
+                                }
+                            }
+                        }
+
+                        // ---------- deb / libc 修复 ----------
+                        if root.active-page == "deb" : Card {
+                            Text { text: "deb 安装 / glibc 版本不匹配诊断"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "纯 Rust 解析 ELF 的 .gnu.version_r（DT_VERNEED），精确列出所需 GLIBC_x.y 符号版本，与本机 glibc 基线比对。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            HorizontalLayout { spacing: 10px;
+                                LineEdit { placeholder-text: "输入 ELF 或 .deb 绝对路径"; text: root.diag-input; horizontal-stretch: 1; font-size: 14px;
+                                    edited => { root.diag-input = self.text; }
+                                    accepted => { root.diagnose-file(self.text); }
+                                }
+                                Button { text: "诊断"; clicked => { root.diagnose-file(root.diag-input); } }
+                            }
+                            InfoBox { min-h: 140px;
+                                Text { text: root.diagnosis-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                            }
+                            HorizontalLayout { spacing: 10px;
+                                Button { text: "执行修复方案评估"; clicked => { root.deb-fix-plan(); } }
+                                Button { text: "重新诊断"; clicked => { root.diagnose-file(root.diag-input); } }
+                            }
+                            Text { text: "修复路径：A 匹配源版本/降级 → B 私有 libc 隔离 → C 容器/AppImage → D 实验兜底。硬性红线：严禁升级或替换系统 libc6。"; font-size: 12px; color: AppTheme.high; wrap: word-wrap; }
+                        }
+
+                        // ---------- 启动项管理 ----------
+                        if root.active-page == "autostart" : Card {
+                            Text { text: "启动项管理（XDG 自动启动，" + root.autostart-count + " 项）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "禁用系统级 XDG 项采用用户目录同名 .desktop + Hidden=true 可逆覆盖：无需 root、不被系统更新覆盖、删除覆盖即恢复。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            for a in root.autostart-rows : Rectangle {
+                                background: AppTheme.panel-alt; border-radius: 6px;
+                                HorizontalLayout { padding: 8px; spacing: 10px;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 2px;
+                                        Text { text: a.name; font-size: 13px; font-weight: 600; color: AppTheme.text; }
+                                        Text { text: a.source + " · " + a.exec; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+                                    }
+                                    if a.protected : Badge { label: "系统保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
+                                    Switch { checked: a.enabled; enabled: !a.protected; toggled => { root.autostart-toggle(a.name, self.checked); } }
+                                }
+                            }
+                        }
+
+                        // ---------- 系统服务 ----------
+                        if root.active-page == "services" : Card {
+                            Text { text: "系统服务管理（" + root.service-count + " 项 · 运行态 / 自启态正交）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "运行态 start/stop 立即生效、重启后按自启态恢复；自启态 enable/disable 下次开机生效。默认禁用 mask，变更前保存状态快照。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            HorizontalLayout { padding: 6px;
+                                Text { text: "服务单元"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                Text { text: "运行态 (Active)"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 130px; horizontal-alignment: center; }
+                                Text { text: "自启态 (Enabled)"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 130px; horizontal-alignment: center; }
+                            }
+                            for s in root.service-rows : Rectangle {
+                                background: AppTheme.panel-alt; border-radius: 6px;
+                                HorizontalLayout { padding: 7px; spacing: 8px;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 2px;
+                                        Text { text: s.unit; font-size: 13px; font-weight: 600; color: AppTheme.text; }
+                                        Text { text: s.description; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+                                    }
+                                    if s.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
+                                    Rectangle { width: 130px;
+                                        Button { text: s.active; enabled: !s.protected; clicked => { root.service-action(s.unit, "active"); } }
+                                    }
+                                    Rectangle { width: 130px;
+                                        Button { text: s.enabled; enabled: !s.protected; clicked => { root.service-action(s.unit, "enabled"); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 文件搬家 ----------
+                        if root.active-page == "migrate" : VerticalLayout {
+                            spacing: 14px;
+                            Card {
+                                Text { text: "文件 / 目录搬家（跨硬盘 / 挂载点）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                                Text { text: "数据安全红线：先复制 → 完整性校验 → 保留源观察 → 确认后删源；任何一步失败绝不删源，生成 manifest 支持一键回滚。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                                HorizontalLayout { spacing: 12px;
+                                    InfoBox { pad: 12px; horizontal-stretch: 1;
+                                        VerticalLayout { spacing: 8px;
+                                            Text { text: "源路径"; font-size: 13px; font-weight: 700; color: AppTheme.accent; }
+                                            LineEdit { placeholder-text: "选择要搬家的文件或目录"; font-size: 13px; text: root.migrate-source;
+                                                edited => { root.migrate-source = self.text; } }
+                                            Text { text: "同设备 rename(2) 原子秒搬"; font-size: 12px; color: AppTheme.text-muted; }
+                                        }
+                                    }
+                                    Text { text: "⇄"; font-size: 27px; color: AppTheme.accent; vertical-alignment: center; }
+                                    InfoBox { pad: 12px; horizontal-stretch: 1;
+                                        VerticalLayout { spacing: 8px;
+                                            Text { text: "目标挂载"; font-size: 13px; font-weight: 700; color: AppTheme.low; }
+                                            LineEdit { placeholder-text: "选择目标盘或挂载目录"; font-size: 13px; text: root.migrate-target;
+                                                edited => { root.migrate-target = self.text; } }
+                                            Text { text: "跨设备 rsync -aHAX --checksum · 可在下方拓扑点「设为目标」"; font-size: 12px; color: AppTheme.text-muted; }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout { spacing: 10px;
+                                    Button { text: "执行搬家"; clicked => { root.migrate-preview(); } }
+                                    Badge { label: "路径连续性：符号链接（推荐）"; fg: AppTheme.low; bg: AppTheme.low-bg; }
+                                }
+                            }
+                            Card {
+                                Text { text: "本机挂载拓扑（lsblk / findmnt / fstab）"; font-size: 15px; font-weight: 700; color: AppTheme.text; }
+                                for m[idx] in root.mount-rows : Rectangle {
+                                    background: AppTheme.panel-alt; border-radius: 6px;
+                                    HorizontalLayout { padding: 8px; spacing: 10px;
+                                        Text { text: m.device; font-size: 13px; font-weight: 600; color: AppTheme.text; width: 110px; }
+                                        Text { text: m.mountpoint == "" ? "未挂载" : m.mountpoint; font-size: 13px; color: AppTheme.text; width: 160px; }
+                                        Text { text: m.fstype; font-size: 12px; color: AppTheme.text-muted; width: 90px; }
+                                        Text { text: m.size; font-size: 12px; color: AppTheme.text-muted; width: 90px; }
+                                        Text { text: "可用 " + m.avail; font-size: 12px; color: AppTheme.low; horizontal-stretch: 1; }
+                                        if m.noauto : Badge { label: "noauto"; fg: AppTheme.medium; bg: AppTheme.medium-bg; }
+                                        Button { text: "设为目标"; min-width: 90px; clicked => { root.migrate-select-target(idx); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 日志与回滚 ----------
+                        if root.active-page == "logs" : Card {
+                            Text { text: "审计日志与回滚中心"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "所有受控操作记录于 /var/log/kylin-cleaner/audit.log，变更前快照备份至 /var/backups/kylin-cleaner/<时间戳>/，支持一键恢复。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            InfoBox { min-h: 120px;
+                                Text { text: root.log-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                            }
+                            HorizontalLayout { spacing: 10px;
+                                Button { text: "刷新日志"; clicked => { root.refresh-logs(); } }
+                                Button { text: "打开回滚中心"; clicked => { root.open-rollback-center(); } }
+                                Button { text: "立即回滚"; clicked => { root.rollback(); } }
+                            }
+                        }
+                    }
+                }
+
+                // ===== 底部状态条 =====
+                Rectangle {
+                    height: 34px;
+                    background: AppTheme.panel;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 14px;
+                        Text { text: root.status-message; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Badge { label: "KYSEC 只读检测"; fg: AppTheme.medium; bg: AppTheme.medium-bg; }
+                        Button { text: "回滚中心"; min-width: 96px; clicked => { root.open-rollback-center(); } }
+                    }
+                }
+            }
+        }
+
+    }
+    // 操作不再有「生成计划 → 确认执行」两阶段：功能按钮点击即真实执行，
+    // 执行期间由 Loading 遮罩反馈，结果由 Toast / 状态条 / 回滚中心记录呈现。
+
+    // ===== 回滚中心：最近 50 个操作 + 执行结果 + 立即回滚 =====
+    if root.rollback-center-open : Rectangle {
+        x: 0px; y: 0px; width: 100%; height: 100%;
+        background: #00000080;
+        VerticalLayout {
+            HorizontalLayout { vertical-stretch: 1; }
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: 980px;
+                    height: 600px;
+                    background: AppTheme.panel;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: AppTheme.border;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000060;
+                    drop-shadow-offset-y: 8px;
+                    VerticalLayout { padding: 18px; spacing: 12px;
+                        HorizontalLayout { spacing: 10px;
+                            Text { text: "回滚中心 · 最近操作记录"; font-size: 19px; font-weight: 700; color: AppTheme.text; horizontal-stretch: 1; }
+                            Text { text: root.operation-count-text; font-size: 13px; color: AppTheme.text-muted; vertical-alignment: center; }
+                            Button { text: "× 关闭"; min-width: 76px; clicked => { root.close-rollback-center(); } }
+                        }
+                        Text { text: "最多保留最近 50 个操作（最新在前）；选中一条可查看命令与执行结果，点「立即回滚」按快照恢复。"; font-size: 12px; color: AppTheme.text-muted; }
+                        HorizontalLayout { vertical-stretch: 1; spacing: 12px;
+                            Card { horizontal-stretch: 1;
+                                Text { text: "操作列表"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                ScrollView { vertical-stretch: 1;
+                                    VerticalLayout { spacing: 6px; padding-right: 6px;
+                                        for op in root.operation-rows : TouchArea {
+                                            height: 44px;
+                                            clicked => { root.select-operation(op.id); }
+                                            Rectangle {
+                                                background: op.id == root.operation-selected ? AppTheme.accent-soft : AppTheme.panel-alt;
+                                                border-radius: 6px;
+                                                HorizontalLayout { padding: 8px; spacing: 10px;
+                                                    Text { text: op.time; font-size: 12px; color: AppTheme.text-muted; width: 62px; vertical-alignment: center; }
+                                                    Text { text: op.module; font-size: 12px; color: AppTheme.accent; width: 92px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: op.title; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                                    Badge { label: op.status;
+                                                        fg: op.status-level == 0 ? AppTheme.low : op.status-level == 1 ? AppTheme.medium : AppTheme.high;
+                                                        bg: op.status-level == 0 ? AppTheme.low-bg : op.status-level == 1 ? AppTheme.medium-bg : AppTheme.high-bg; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Card { width: 340px;
+                                Text { text: "操作详情"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                InfoBox { pad: 10px; vertical-stretch: 1;
+                                    ScrollView { vertical-stretch: 1;
+                                        Text { text: root.operation-detail; width: 100%; font-size: 12px; color: AppTheme.text; wrap: word-wrap; }
+                                    }
+                                }
+                                HorizontalLayout { spacing: 8px;
+                                    Button { text: "立即回滚"; horizontal-stretch: 1; enabled: root.operation-selected >= 0;
+                                        clicked => { root.rollback-operation(root.operation-selected); } }
+                                }
+                            }
+                        }
+                        Text { text: "执行路径：pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute（polkit 授权，写入 /var/log/kylin-cleaner/audit.log）。点击功能按钮即真实执行，回滚按 manifest 与状态快照逆序恢复。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout { vertical-stretch: 1; }
+        }
+    }
+
+    // ===== Loading 遮罩：耗时操作的醒目进度提示，同时吞掉点击防重复提交 =====
+    if root.busy : Rectangle {
+        x: 0px; y: 0px; width: 100%; height: 100%;
+        background: #00000070;
+        TouchArea { /* 覆盖全屏，屏蔽误触 */ }
+        VerticalLayout {
+            HorizontalLayout { vertical-stretch: 1; }
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: 340px;
+                    background: AppTheme.panel;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: AppTheme.border;
+                    drop-shadow-blur: 16px;
+                    drop-shadow-color: #00000050;
+                    drop-shadow-offset-y: 6px;
+                    VerticalLayout { padding: 24px; spacing: 14px;
+                        HorizontalLayout { alignment: center;
+                            Spinner { indeterminate: true; width: 40px; height: 40px; }
+                        }
+                        Text { text: root.busy-text; font-size: 16px; font-weight: 700; color: AppTheme.text; horizontal-alignment: center; }
+                        Text { text: root.busy-hint; font-size: 12px; color: AppTheme.text-muted; horizontal-alignment: center; }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout { vertical-stretch: 1; }
+        }
+    }
+
+    // ===== Toast 通知条：所有操作结果的醒目反馈（自动消失，可手动关闭） =====
+    if root.toast-open : Rectangle {
+        x: parent.width - 380px;
+        y: 76px;
+        width: 356px;
+        height: 84px;
+        background: AppTheme.panel;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: root.toast-level == 0 ? AppTheme.low : root.toast-level == 1 ? AppTheme.medium : AppTheme.high;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000040;
+        drop-shadow-offset-y: 4px;
+        HorizontalLayout { padding: 12px; spacing: 12px;
+            Rectangle {
+                width: 6px;
+                background: root.toast-level == 0 ? AppTheme.low : root.toast-level == 1 ? AppTheme.medium : AppTheme.high;
+                border-radius: 3px;
+            }
+            VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                Text {
+                    text: root.toast-level == 0 ? "✓ 操作完成" : root.toast-level == 1 ? "⚠ 需要确认" : "⚠ 请注意";
+                    font-size: 14px; font-weight: 700;
+                    color: root.toast-level == 0 ? AppTheme.low : root.toast-level == 1 ? AppTheme.medium : AppTheme.high;
+                }
+                Text { text: root.toast-text; font-size: 12px; color: AppTheme.text; overflow: elide; }
+            }
+            Button { text: "×"; min-width: 32px; clicked => { root.close-toast(); } }
+        }
+    }
+}

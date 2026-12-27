@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=KylinCleaner
+Name[zh_CN]=KylinCleaner 系统清理
+GenericName=System Cleaner & Optimizer
+GenericName[zh_CN]=系统清理与优化
+Comment=Visual system cleaner for Kylin V10 / UOS
+Comment[zh_CN]=面向麒麟 V10 / UOS 的可视化系统清理与优化工具
+Exec=/usr/bin/kylin-cleaner
+Icon=kylin-cleaner
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true
+X-GNOME-UsesNotifications=true

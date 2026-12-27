@@ -1,0 +1,24 @@
+[package]
+name = "kylin-cleaner-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kylin-cleaner"
+path = "src/main.rs"
+
+[dependencies]
+kylin-cleaner-core.workspace = true
+serde_json.workspace = true
+slint = { version = "=1.19.1", default-features = false, features = ["backend-winit", "renderer-femtovg", "compat-1-0"] }
+# 运行时 dlopen 加载系统 libfontconfig.so.1，无需 pkg-config / -dev 包（适配无 root 开发环境）
+i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
+yeslogic-fontconfig-sys = { version = "6.0", features = ["dlopen"] }
+# 单实例 flock 守卫
+libc = "0.2"
+# StatusNotifierItem 系统托盘（纯 Rust + D-Bus，无需 GTK/AppIndicator -dev 包）
+ksni = { version = "0.4", default-features = false, features = ["blocking", "tokio"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"

@@ -1,0 +1,16 @@
+Package: kylin-cleaner
+Version: 0.1.0
+Section: utils
+Priority: optional
+Architecture: arm64
+Maintainer: KylinCleaner <kylin-cleaner@example.com>
+Depends: libc6, libfontconfig1, libfreetype6, zlib1g
+Recommends: rsync, udisks2, lsof
+Description: Visual system cleaner for Kylin V10 / UOS
+ Slint-based native GUI with a minimal pkexec root helper.
+ Provides memory cache release, zombie process diagnosis, large file
+ cleanup, package analysis, deb/ELF glibc diagnosis, startup items,
+ systemd service control and cross-device directory migration.
+Description-zh_CN: 面向麒麟 V10 / UOS 的可视化系统清理与优化工具
+ 提供内存缓存释放、僵尸进程诊断、大文件与垃圾清理、不常用软件分析、
+ deb/ELF glibc 符号诊断、启动项管理、系统服务管理与文件目录搬家。
