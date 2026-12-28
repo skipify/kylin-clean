@@ -42,9 +42,10 @@ KylinCleaner 0.1.0
     受控操作经 pkexec 白名单 Helper 与 polkit 授权；用户级可逆操作（XDG 启动项
     覆盖、用户目录文件移入回收站、只读修复评估）直接在当前用户态完成。
     执行期间显示醒目 Loading，结果以 Toast、状态条和回滚中心记录反馈。
-回滚中心：右下角「回滚中心」按钮或「日志与回滚」页的「打开回滚中心」进入，
+回滚中心：底部状态条的「回滚中心」按钮进入（全 UI 唯一入口），
     展示最近最多 50 个操作（最新在前，超过自动丢弃最旧）；选中一条可查看命令、
-    退出码与 Helper 输出，点「立即回滚」按快照恢复；日志页也有「立即回滚」。
+    退出码与 Helper 输出，点「立即回滚」按快照恢复。侧边栏「审计日志」页只读
+    查看审计日志末 30 行。
 执行链：pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute
     polkit 由 org.kylin.cleaner.policy 授权；不带 --execute 为 DRY-RUN。
     Helper 白名单动作：drop-caches / systemd-start|stop|enable|disable /

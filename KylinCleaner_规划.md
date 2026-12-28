@@ -248,7 +248,7 @@ kylin-cleaner/
 │ │  ● 进程 / 性能            │ │                                  │ │
 │ │  ● 资源 / 连接            │ │  (4 页共用概况带迷你曲线)        │ │
 │ │  ──────────────────────  │ │                                  │ │
-│ │  ● 操作日志与回滚中心     │ │                                  │ │
+│ │  ● 审计日志               │ │                                  │ │
 │ └──────────────────────────┘ └──────────────────────────────────┘ │
 └───────────────────────────────────────────────────────────────────┘
 ```
@@ -289,8 +289,8 @@ kylin-cleaner/
 | 启动项管理 | 每行 `Switch` 可逆开关 | `autostart_toggle` | 用户级写/删 `~/.config/autostart/<name>.desktop`（Hidden=true），无需 root |
 | 系统服务 | 运行态 / 自启态双列按钮 | `service_action` | Helper `systemd-{start,stop,enable,disable} <unit> --execute`，变更前保存状态快照 |
 | 文件搬家 | 「浏览…」选源 / 选目标 /「执行搬家」+ 拓扑每行「设为目标」 | `open_picker` / `migrate_preview` / `migrate_select_target` | Helper `migrate <src> <dst> --execute`，同设备 rename、跨设备 rsync 保留源；源走目录+文件模式，目标走仅目录模式 |
-| 日志与回滚 | 「刷新日志」「打开回滚中心」「立即回滚」 | `refresh_logs` / `open_rollback_center` / `rollback` | 只读显示审计日志末 30 行；回滚走 `restore-snapshot latest --execute` |
-| 底部状态条 | 「回滚中心」 | `open_rollback_center` | 任意页面进入最近 50 个操作与「立即回滚」 |
+| 审计日志 | 「刷新日志」 | `refresh_logs` | 只读显示审计日志末 30 行；回滚入口统一收敛到底部状态条「回滚中心」（原「打开回滚中心」「立即回滚」按钮已按去重要求移除，`rollback` 回调删除） |
+| 底部状态条 | 「回滚中心」 | `open_rollback_center` | 任意页面进入最近 50 个操作与「立即回滚」，是全 UI 唯一的回滚中心入口 |
 | 任务管理器·进程 | 搜索 / 按 CPU / 按内存 / 刷新 / 自动刷新开关 /「结束所选」/「强制结束」 | `tm_refresh` / `tm_set_sort` / `tm_select_process` / `tm_terminate` | 每 2 秒只读采样 `/proc`；结束进程经 Helper `terminate-process <pid> term|kill --execute`，不可自动回滚 |
 | 任务管理器·性能 | 「刷新采样」+ 自动刷新开关 | `tm_refresh` | 概况带曲线、每核心占用条、CPU 频率/温度、内存构成、磁盘与网络速率（只读） |
 | 任务管理器·资源 | 「刷新采样」 | `tm_refresh` | FD/线程/连接总数、FD 占用 Top 8、分区容量进度条（只读） |
@@ -339,7 +339,7 @@ kylin-cleaner/
 ### 5.6 视觉规范与国产桌面主题适配
 - **Slint 样式机制**：UI 在 `.slint` 中以声明式语法描述，由 Slint 编译器编译为原生码；使用 `Palette` / 全局样式属性与 `Fluent`（默认）/ `Material` 风格，通过 `set-theme(bool)` 统一回调同步自定义颜色令牌（`AppTheme`）与标准控件 `Palette.color-scheme`，实现亮暗主题切换，无需依赖 GTK 版本。视觉上**与 UKUI/DDE 保持协调但不强绑系统控件**——这正是"漂亮"相对 GTK3 的优势。
 - **风险配色（亮暗双色板）**：低风险 `#12996D`/暗色 `#34D399`、需确认 `#C4770A`/暗色 `#FBBF24`、高风险 `#D64545`/暗色 `#F87171`，各配对应深色底 `#12352C`/`#3B2C15`/`#3D1E20`；暗色下前景统一提亮以保证 WCAG AA 对比度，所有徽章前景/背景均由 `AppTheme` 驱动，杜绝亮色残留。
-- **排版与文案**：全中文常量，无 `@tr()` / `Tr` 字典与语言切换（按用户要求），字体跟随系统（Noto CJK 已装），数字/容量等宽对齐；窗口 `default-font-size` 由 12px 提到 **13px（整体增大 1 个字号）**，自定义 Text 的显式 `font-size` 同步全部 +1px，标准控件 Button/Switch 随基准字号联动；`.slint` UI 文件与 `.rs` 业务逻辑彻底分离，美工/设计可独立迭代界面。
+- **排版与文案**：全中文常量，无 `@tr()` / `Tr` 字典与语言切换（按用户要求），字体跟随系统（Noto CJK 已装），数字/容量等宽对齐；窗口 `default-font-size` 依次由 12px 提到 13px、14px、再到 **15px（三轮各整体增大 1 个字号）**，自定义 Text 的显式 `font-size` 每轮同步全部 +1px，标准控件 Button/Switch 随基准字号联动；`.slint` UI 文件与 `.rs` 业务逻辑彻底分离，美工/设计可独立迭代界面。
 - **控件尺寸收敛**：按钮行显式 `vertical-stretch: 0`，并以 `horizontal-stretch: 1` / `vertical-stretch: 1` 的空白 `Rectangle` 吸收剩余空间，防止 Slint 布局把按钮均分整行宽度或沿纵向拉高；内存释放页「级别 1 / 2 / 3」三个分级按钮按文字内容自适应宽度、靠左紧凑排列（用户反馈「3 个按钮太大」后收敛），与僵尸进程页等工具栏按钮尺寸保持一致。
 - **无障碍与细节**：全控件支持键盘导航与焦点态、图标配文字标签、危险操作用红色语义样式；窗口默认 1440×900（已按反馈加大以完整显示 Header 按钮），高 DPI 由 Slint 自动缩放。
 
@@ -377,14 +377,14 @@ kylin-cleaner/
 
 ### 5.10 回滚中心与「点击即执行」
 
-把原来易被误解为 Ctrl+Z 的「↺ 撤销入口」改名为**「回滚中心」**，从全局状态条与「日志与回滚」页均可打开；中心以 980×600 弹窗展示**最近最多 50 个操作**（`MAX_OPERATIONS = 50`，`crates/gui/src/oplog.rs`）。按用户要求，**不再需要到回滚中心单独点「执行计划」**：所有功能按钮点击即真实执行，回滚中心只承担「查看结果 + 立即回滚」。
+把原来易被误解为 Ctrl+Z 的「↺ 撤销入口」改名为**「回滚中心」**，入口唯一：底部状态条的「回滚中心」按钮（按用户去重要求，原「日志与回滚」页内的「打开回滚中心」「立即回滚」按钮已移除，该页改名「审计日志」只保留日志查看）；中心以 980×600 弹窗展示**最近最多 50 个操作**（`MAX_OPERATIONS = 50`，`crates/gui/src/oplog.rs`）。按用户要求，**不再需要到回滚中心单独点「执行计划」**：所有功能按钮点击即真实执行，回滚中心只承担「查看结果 + 立即回滚」。
 
 - **记录内容**：`#id · 本地时间 HH:MM:SS · 模块 · 标题 · 状态 · 风险 · 命令 · 说明`。状态分级着色：执行成功/已完成（绿）、执行中（黄）、执行失败/部分失败/已拦截（红）。`VecDeque` 最新在前，超过 50 条自动丢弃最旧；`push_limited` 有单元测试覆盖 60→50 的裁剪与顺序。
 - **记录挂点**：`executor::run` 统一登记「执行中」，完成后 `oplog::finish` 落定状态并追加「执行结果」段落（命令、退出码、Helper 输出、审计位置）；保护名单拦截、一键体检完成、ELF 诊断、刷新日志、选择目标挂载等也经 `thread_local` 登记。界面记录不落盘，持久化由 root Helper 的 `/var/log/kylin-cleaner/audit.log` 与用户级 `$HOME/.local/share/kylin-cleaner/audit.log` 负责。
 - **真实执行链**：`pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute`，由 `/usr/share/polkit-1/actions/org.kylin.cleaner.policy` 授权；Helper 以 root 校验白名单，当前动作集为 `drop-caches`、`systemd-{start,stop,enable,disable}`、`trash-path`、`trash-paths`、`apt-remove`、`migrate`、`sigchld`、`terminate-process`、`restore-snapshot`，全部固定参数、绝不接收任意 shell 命令，**不带 `--execute` 即 DRY-RUN**。用户级可逆动作（XDG 启动项覆盖、用户目录文件移入 XDG 回收站、只读修复评估）由 `crates/gui/src/executor.rs` 在当前用户态完成，无需提权。
 - **Helper 发现与失败分类**（修复「内存释放报错」「系统Helper未安装」）：`resolve_helper()` 返回 `(路径, HelperSource)`，依次取 `KYLIN_CLEANER_HELPER`（受限开发验证模式，直接执行）、已安装的 `/usr/libexec/kylin-cleaner-helper`、**与 GUI 同目录的构建产物**；后两者经 `pkexec` 提权，未安装专属策略时由 polkit 默认 exec 规则弹管理员授权窗口，用户输入密码即可真实执行，**源码直接运行不再被「系统 Helper 未安装」阻塞**。三者皆无才给中文 Toast 并在回滚中心详情附安装命令，不再让 pkexec 抛英文 `Error accessing ... No such file or directory`(rc=127)。非零退出由 `classify_helper_failure()` 分为「Helper 未安装/不可执行」「polkit 授权取消」「保护名单或权限拦截」「其它失败」四类。授权窗口需人工输密码，故 `wait_output()` 以 180 秒超时 + `kill` 兜底，`busy-hint` 在需要 pkexec 时显示「若弹出管理员授权窗口，请输入密码后继续」，避免 Loading 无限挂起或误判卡死。正式固定安装可执行 `sudo bash scripts/install_helper.sh`（图形环境亦可 `pkexec bash /绝对路径/clean/scripts/install_helper.sh`，pkexec 会切换工作目录故须绝对路径），安装 Helper、polkit 策略、desktop/图标并创建日志与备份目录；装后走 `auth_admin_keep` 可缓存授权。已在本机实测安装成功并以 `pkexec /usr/libexec/kylin-cleaner-helper drop-caches 1 --execute` 端到端执行（rc=0，审计日志有 `helper EXEC drop-caches level=1`）。
 - **drop-caches 健壮性**：Helper 先固定调用 `sync`，写 `/proc/sys/vm/drop_caches` 失败改为 `deny()` 友好拒绝并写审计（原 `.expect()` 会 panic 输出 Rust 栈信息）；级别仍只允许 1/2/3。
-- **备份与回滚**：变更前在 `/var/backups/kylin-cleaner/<ts>/` 生成 `manifest.tsv` 与状态快照（`*.state` / `dpkg-status.txt`）；中心选中记录点「立即回滚」，或「日志与回滚」页点「立即回滚」，均调用 `restore-snapshot latest --execute` 按 manifest 逆序恢复；用户目录文件也可从 XDG 回收站还原。跨设备搬家保留源观察，绝不静默删源。
+- **备份与回滚**：变更前在 `/var/backups/kylin-cleaner/<ts>/` 生成 `manifest.tsv` 与状态快照（`*.state` / `dpkg-status.txt`）；回滚中心选中记录点「立即回滚」，调用 `restore-snapshot latest --execute` 按 manifest 逆序恢复；用户目录文件也可从 XDG 回收站还原。跨设备搬家保留源观察，绝不静默删源。
 - **调试开关**：`KYLIN_CLEANER_ROLLBACK=1` 直达中心、`KYLIN_CLEANER_FILL_OPS=N` 填充演示记录核验上限与滚动、`KYLIN_CLEANER_EXEC=1` 触发一次安全只读执行、`KYLIN_CLEANER_HELPER=<本地 Helper 路径>` + `KYLIN_CLEANER_DEV_LOCAL=1` 进入受限用户态验证模式，配合 `KYLIN_CLEANER_DARK` / `KYLIN_CLEANER_PAGE` / `KYLIN_CLEANER_ALLOW_MULTI` 用于自动化截图。已实机核验亮/暗两套：50/50 计数、列表滚动、选中详情与状态变更均正确，无亮色残留或文字溢出。
 
 ---
@@ -411,7 +411,12 @@ kylin-cleaner/
 
 **4 页功能**：进程页（搜索、按 CPU/内存排序、选中详情含命令行、结束所选/强制结束、自动刷新开关）；性能页（每核心占用条、CPU 频率/温度、内存构成与 swap、磁盘/网络速率、负载与运行时间）；资源页（进程/线程/FD/连接/监听端口总数、FD 占用 Top 8、分区容量进度条）；连接页（协议/本地/远端/状态/PID/进程表、端口筛选、点行选中进程后结束）。
 
-**执行链与边界**：唯一写操作是「结束进程」——`terminate-process <pid> <term|kill>` 经 `executor::run` 走白名单 Helper `terminate-process <pid> <term|kill> --execute`，固定信号（SIGTERM=15 / SIGKILL=9），Helper 二次校验 PID 1、内核线程（ppid=2）、系统保护名单、Helper 自身与 pkexec 提权父进程；**终止进程不可自动回滚，只登记审计与回滚中心**（详情明确写出）。麒麟下「断开单条连接」需内核能力（tcpkill/iptables），本版只做只读定位与结束所属进程，不做破坏性断链。采样线程每 **2 秒**一次（信创机型省资源），仅在任务管理器分类可见时才遍历 `/proc`，自动刷新开启时更新属性；`tm_reapply()` 复用 `TM_LAST` 快照供排序/筛选/切页即时重绘；`/etc/passwd` 每次采样只解析一次，进程表限 120 行、连接表限 120 行，**按当前页面按需构建模型**。
+**执行链与边界**：唯一写操作是「结束进程」——`terminate-process <pid> <term|kill>` 经 `executor::run` 走白名单 Helper `terminate-process <pid> <term|kill> --execute`，固定信号（SIGTERM=15 / SIGKILL=9），Helper 二次校验 PID 1、内核线程（ppid=2）、系统保护名单、Helper 自身与 pkexec 提权父进程；**终止进程不可自动回滚，只登记审计与回滚中心**（详情明确写出）。麒麟下「断开单条连接」需内核能力（tcpkill/iptables），本版只做只读定位与结束所属进程，不做破坏性断链。采样线程每 **2 秒**一次（信创机型省资源），仅在任务管理器分类可见**且窗口未隐藏（托盘常驻时休眠）**时才遍历 `/proc`，自动刷新开启时更新属性；`tm_reapply()` 复用 `TM_LAST` 快照供排序/筛选/切页即时重绘；`/etc/passwd` 每次采样只解析一次，进程表限 120 行、连接表限 120 行，**按当前页面按需构建模型**。
+
+**性能（实测，海思 Mali 机型）**：
+- **GPU 硬件渲染自启**（`gui/src/gpu.rs`）：Mesa glvnd 默认 ICD 只有 `50_mesa.json`，软渲染 swrast/llvmpipe 每帧全窗口光栅化吃掉约 12% CPU（8 个 llvmpipe 线程）；麒麟自带 Mali Blob（`/usr/lib/aarch64-linux-gnu/mali/libEGL.so.1`）但不注册 glvnd vendor（`__EGL_VENDOR_LIBRARY_FILENAMES` 对其无效），唯一可行方式是 `LD_LIBRARY_PATH` 优先搜索 mali 目录。`main()` 最前置 `gpu::maybe_reexec_with_gpu()`：检测到 mali/maleoon EGL 且本进程未加载时，注入环境变量 `posix_spawn` 重执行自身（`KYLIN_CLEANER_GPU_REEXEC=1` 防递归；子进程异常退出则回退软渲染）。实测任务管理器页全进程 CPU **17.3% → 4.9%（-72%）**，RSS **130.7MB → 88.1MB（-33%）**；界面渲染逐页核验正常。`KYLIN_CLEANER_NO_GPU=1` 可关闭。
+- **采样智能停摆**：窗口隐藏到托盘（`WINDOW_SUSPENDED`）或分类不可见（`TM_ACTIVE`）时采样线程 `continue`，常驻后台零采样开销。
+- 暂停后恢复采样时，`sample()` 的差分基准（`Prev.instant` / 计数器）按真实 elapsed 归一化，速率口径不因暂停失真；系统级 `/proc/stat`、网络与磁盘计数器单调递增，`saturating_sub` 保证无回退。
 
 **核验**：`KYLIN_CLEANER_PAGE=tm-process|tm-performance|tm-resource|tm-connection` 直达，`KYLIN_CLEANER_TM_SEQ=<秒>` 单实例轮播 4 页用于自动化截图（Wayland 会话下 xdotool 无法操作原生窗口）；`taskmgr::tests` 覆盖 `/proc/<pid>/stat` 括号 comm 解析、IPv4/IPv6 地址转换、TCP 状态映射、CPU 差值、内存口径与首次采样快照。四页与亮暗主题均实机核验。
 

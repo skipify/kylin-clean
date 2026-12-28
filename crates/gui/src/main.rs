@@ -4,6 +4,7 @@
 //! 受控操作经白名单 Helper（pkexec + polkit），用户级可逆操作直接在 GUI 进程完成，
 //! 执行结果统一登记到回滚中心（最近 50 条）并给出 Loading / Toast / 状态条反馈。
 mod executor;
+mod gpu;
 mod ipc;
 mod oplog;
 mod picker;
@@ -415,6 +416,8 @@ fn main() -> Result<(), slint::PlatformError> {
         Ordering::Relaxed,
     );
 
+    gpu::maybe_reexec_with_gpu();
+
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<ipc::Command>();
     // 默认强制单实例 + 托盘常驻；KYLIN_CLEANER_ALLOW_MULTI=1 仅供自动化截图/调试绕开。
     let allow_multi = std::env::var("KYLIN_CLEANER_ALLOW_MULTI")
@@ -805,20 +808,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             ui.set_log_text(s(parts.join("\n\n")));
-            oplog::record(&ui, "日志与回滚", "刷新审计日志", "已完成", 0, 0,
+            oplog::record(&ui, "审计日志", "刷新审计日志", "已完成", 0, 0,
                 "/var/log/kylin-cleaner/audit.log", "只读显示最近 30 行（含用户级审计）");
             ui.set_status_message(s("审计日志已刷新（只读）"));
             show_toast(&ui, "审计日志已刷新（只读）", 0);
-        }
-    });
-
-    let w = weak.clone();
-    ui.on_rollback(move || {
-        if let Some(ui) = w.upgrade() {
-            executor::run(&ui, spec("日志与回滚", "立即回滚最近一次操作",
-                "按 manifest 逆序恢复：先还原移入备份的文件/目录，再按状态快照恢复服务", 1,
-                "pkexec /usr/libexec/kylin-cleaner-helper restore-snapshot latest --execute".into(),
-                ExecKind::Helper { action: "restore-snapshot", args: vec!["latest".into()] }));
         }
     });
 
@@ -870,7 +863,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Some(o) => o,
             };
             ui.set_rollback_center_open(false);
-            executor::run(&ui, spec("日志与回滚", &format!("回滚：{}", op.title),
+            executor::run(&ui, spec("回滚中心", &format!("回滚：{}", op.title),
                 "按 manifest 逆序恢复：先还原移入备份的文件/目录，再按状态快照恢复服务；用户目录文件可从回收站还原", 1,
                 "pkexec /usr/libexec/kylin-cleaner-helper restore-snapshot latest --execute".into(),
                 ExecKind::Helper { action: "restore-snapshot", args: vec!["latest".into()] }));
@@ -1037,6 +1030,28 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = slint::quit_event_loop();
         }
         slint::CloseRequestResponse::HideWindow
+    });
+
+    // 无边框 Header 的 ✕ 按钮：与系统关闭完全同路（托盘就绪→常驻隐藏，未就绪→退出）。
+    // Wayland 下 hide() 会销毁窗口，标记 WINDOW_SUSPENDED 让采样停摆、唤醒走重建。
+    let w = weak.clone();
+    let ready = tray_ready.clone();
+    ui.on_close_requested(move || {
+        let hide = ready.load(std::sync::atomic::Ordering::Relaxed);
+        if hide {
+            WINDOW_SUSPENDED.store(true, Ordering::Relaxed);
+            tray::ensure_tray_visible();
+            if let Some(ui) = w.upgrade() {
+                ui.set_status_message(s(
+                    "已自动最小化到任务栏托盘，程序保持后台常驻；点击托盘图标可恢复主界面",
+                ));
+            }
+        } else {
+            let _ = slint::quit_event_loop();
+        }
+        if let Some(ui) = w.upgrade() {
+            let _ = ui.window().hide();
+        }
     });
 
     // 调试：缓存清理批量链需在 on_clean_cache_plan 绑定之后触发，用于性能基准与回归核验。
@@ -1289,8 +1304,11 @@ fn spawn_taskmgr(weak: slint::Weak<AppWindow>) {
         let mut hist = TmHist::default();
         loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
-            // 分类不可见时不遍历 /proc：清理、总览等页面不承担任务管理器采样开销
-            if !TM_ACTIVE.load(Ordering::Relaxed) { continue; }
+            // 分类不可见或窗口已隐藏（托盘常驻）时不遍历 /proc：
+            // 清理、总览等页面与最小化状态都不承担任务管理器采样开销
+            if !TM_ACTIVE.load(Ordering::Relaxed) || WINDOW_SUSPENDED.load(Ordering::Relaxed) {
+                continue;
+            }
             let snap = std::sync::Arc::new(taskmgr::sample());
             TM_SAMPLES.fetch_add(1, Ordering::Relaxed);
             let v = tm_hist_values(&snap);

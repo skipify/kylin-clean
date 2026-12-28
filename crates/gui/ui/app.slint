@@ -9,7 +9,10 @@ export global AppTheme {
     in-out property <color> bg: dark ? #14181f : #f4f6fa;
     in-out property <color> panel: dark ? #1d232d : #ffffff;
     in-out property <color> panel-alt: dark ? #252c38 : #f8fafc;
-    in-out property <color> border: dark ? #303a49 : #e3e8f0;
+    // 亮色边框加深一档（#e3e8f0 → #d4dce9）：无边框窗口在亮色桌面上需要更清晰的轮廓
+    in-out property <color> border: dark ? #303a49 : #d4dce9;
+    // 窗口外沿描边：no-frame 后窗口没有系统边框，用一圈可见描边与桌面/其他窗口区分
+    in-out property <color> frame: dark ? #39445a : #b9c3d4;
     in-out property <color> text: dark ? #e8edf5 : #1e2736;
     in-out property <color> text-muted: dark ? #98a4b8 : #64748b;
     in-out property <color> accent: dark ? #4f9cf9 : #2563eb;
@@ -166,7 +169,7 @@ component Badge inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
-        Text { text: root.label; color: fg; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+        Text { text: root.label; color: fg; font-size: 14px; font-weight: 600; vertical-alignment: center; }
     }
 }
 
@@ -182,7 +185,7 @@ component CheckTile inherits Rectangle {
     border-color: root.checked ? AppTheme.accent : AppTheme.border;
     background: root.checked ? AppTheme.accent : AppTheme.panel-alt;
     opacity: root.can-check ? 1 : 0.4;
-    Text { text: "✓"; font-size: 12px; color: #ffffff;
+    Text { text: "✓"; font-size: 14px; color: #ffffff;
         horizontal-alignment: center; vertical-alignment: center; visible: root.checked; }
     if root.can-check : TouchArea { clicked => { root.toggled(); } }
 }
@@ -198,7 +201,7 @@ component RiskBadge inherits Rectangle {
         padding-right: 8px;
         Text { text: root.label;
             color: level == 0 ? AppTheme.low : level == 1 ? AppTheme.medium : AppTheme.high;
-            font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            font-size: 14px; font-weight: 600; vertical-alignment: center; }
     }
 }
 
@@ -213,9 +216,31 @@ component NavButton inherits TouchArea {
         HorizontalLayout {
             padding-left: 14px;
             spacing: 10px;
-            Text { text: root.icon; font-size: 16px; color: root.selected ? AppTheme.accent : AppTheme.text-muted; vertical-alignment: center; width: 22px; }
-            Text { text: root.label; font-size: 14px; font-weight: root.selected ? 700 : 500; color: root.selected ? AppTheme.accent : AppTheme.text; vertical-alignment: center; }
+            Text { text: root.icon; font-size: 18px; color: root.selected ? AppTheme.accent : AppTheme.text-muted; vertical-alignment: center; width: 22px; }
+            Text { text: root.label; font-size: 16px; font-weight: root.selected ? 700 : 500; color: root.selected ? AppTheme.accent : AppTheme.text; vertical-alignment: center; }
         }
+    }
+}
+
+// 无边框窗口的 Header 控制按钮：最小化 / 最大化 / 关闭（悬停高亮，关闭为警示红）
+component HeaderBtn inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> danger;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: 9px;
+    background: ta.has-hover ? (root.danger ? #e5484d : AppTheme.accent-soft) : transparent;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.icon;
+        font-size: 20px;
+        color: root.danger && ta.has-hover ? #ffffff : AppTheme.text-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 
@@ -226,9 +251,9 @@ component StatCard inherits Card {
     in property <color> accent;
     VerticalLayout {
         spacing: 4px;
-        Text { text: root.title; font-size: 13px; color: AppTheme.text-muted; }
-        Text { text: root.value; font-size: 25px; font-weight: 700; color: root.accent; }
-        Text { text: root.sub; font-size: 12px; color: AppTheme.text-muted; }
+        Text { text: root.title; font-size: 15px; color: AppTheme.text-muted; }
+        Text { text: root.value; font-size: 27px; font-weight: 700; color: root.accent; }
+        Text { text: root.sub; font-size: 14px; color: AppTheme.text-muted; }
     }
 }
 
@@ -246,9 +271,9 @@ component MiniMetric inherits Rectangle {
     border-color: AppTheme.border;
     VerticalLayout { padding: 10px; spacing: 3px;
         HorizontalLayout { spacing: 8px; vertical-stretch: 0;
-            Text { text: label; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; }
+            Text { text: label; font-size: 14px; color: AppTheme.text-muted; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
-            Text { text: value; font-size: 21px; font-weight: 700; color: accent; }
+            Text { text: value; font-size: 23px; font-weight: 700; color: accent; }
         }
         Rectangle { height: 34px;
             for v[idx] in history : Rectangle {
@@ -260,7 +285,7 @@ component MiniMetric inherits Rectangle {
                 border-radius: 1px;
             }
         }
-        Text { text: sub; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+        Text { text: sub; font-size: 13px; color: AppTheme.text-muted; overflow: elide; }
     }
 }
 
@@ -268,10 +293,13 @@ export component AppWindow inherits Window {
     width: 1440px;
     height: 900px;
     title: "KylinCleaner · 麒麟 / UOS 系统清理与优化";
+    // 去掉系统标题栏：应用内 Header 即唯一「头」（含拖拽移动 / 最小化 / 关闭），
+    // 避免系统标题栏与应用 Header 重复显示应用名；关闭仍走托盘常驻逻辑。
+    no-frame: true;
     background: AppTheme.bg;
-    // 全局基准字号 12px → 13px（增大 1 个字号），std-widgets 的 Button/Switch 等
+    // 全局基准字号 14px → 15px（第三轮再增大 1 个字号），std-widgets 的 Button/Switch 等
     // 继承该值；自定义 Text 的显式 font-size 也已同步全部 +1px。
-    default-font-size: 13px;
+    default-font-size: 15px;
     init => { Palette.color-scheme = ColorScheme.light; }
 
     // ===== 状态属性（由 Rust 侧填充） =====
@@ -365,6 +393,7 @@ export component AppWindow inherits Window {
     callback refresh();
     callback run-check();
     callback select-page(string);
+    callback close-requested();     // 无边框 Header 的 ✕：走关闭→托盘常驻逻辑
     callback execute-advice(int);   // 总览建议行：点击即执行
     callback drop-caches(int);
     callback service-action(string, string);
@@ -384,7 +413,6 @@ export component AppWindow inherits Window {
     callback deb-fix-plan();
     callback migrate-select-target(int);
     callback refresh-logs();
-    callback rollback();
     callback close-toast();
     // 回滚中心：打开/关闭、选中记录、按记录立即回滚
     callback open-rollback-center();
@@ -417,27 +445,46 @@ export component AppWindow inherits Window {
     VerticalLayout {
         spacing: 0px;
 
-        // ===== 顶部 Header =====
+        // ===== 顶部 Header（即窗口标题栏：可拖拽移动，双击最大化/还原） =====
         Rectangle {
             height: 60px;
             background: AppTheme.panel;
+            // 底边分隔线：亮色下 Header(白) 与内容区背景差异小，用一条 1px 线划清区域
+            Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: AppTheme.border; }
+            // WindowMoveArea 是标题栏拖拽的官方元素：按下+拖过阈值即由窗口系统执行移动。
+            // 注意：双击处理必须放进 WindowMoveArea 内部 —— 若在其上再叠一层全区域
+            // TouchArea，上层会抢走按下事件，WindowMoveArea 建立不起按压态导致无法拖动。
+            // 双击最大化 / 还原（无边框后由 Header 承担标题栏职责）。
+            WindowMoveArea {
+                ta := TouchArea {
+                    double-clicked => { root.maximized = !root.maximized; }
+                }
+            }
+            // cross-axis-alignment: center 使固定高度子项（Logo / 按钮）在 60px Header
+            // 中垂直居中，而非默认顶对齐（Slint 布局交叉轴默认 stretch→顶对齐）。
             HorizontalLayout {
+                cross-axis-alignment: center;
                 padding-left: 20px;
-                padding-right: 20px;
+                padding-right: 8px;
                 spacing: 14px;
                 Rectangle { width: 32px; height: 32px; background: AppTheme.accent; border-radius: 8px;
-                    Text { text: "K"; color: AppTheme.dark ? #10151c : white; font-size: 19px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { text: "K"; color: AppTheme.dark ? #10151c : white; font-size: 21px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 VerticalLayout {
-                    Text { text: "KylinCleaner"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
-                    Text { text: "麒麟 / UOS 系统清理与优化"; font-size: 11px; color: AppTheme.text-muted; }
+                    Text { text: "KylinCleaner"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                    Text { text: "麒麟 / UOS 系统清理与优化"; font-size: 13px; color: AppTheme.text-muted; }
                 }
                 Rectangle { width: 1px; background: AppTheme.border; }
-                Text { text: root.env-summary; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; overflow: elide; }
+                Text { text: root.env-summary; font-size: 14px; color: AppTheme.text-muted; vertical-alignment: center; overflow: elide; }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "一键体检"; min-width: 100px; clicked => { root.run-check(); } }
                 Button { text: AppTheme.dark ? "☀ 亮色" : "☾ 暗色"; min-width: 78px; clicked => { root.set-theme(!AppTheme.dark); } }
-                Button { text: "↻"; min-width: 40px; clicked => { root.refresh(); } }
+                // 刷新按钮已挪至「健康总览」页的内存构成卡片（Header 只保留主题切换与窗口控制）
+                // 窗口控制：最小化 / 最大化 / 关闭（无边框后必须自带）
+                Rectangle { width: 1px; background: AppTheme.border; }
+                HeaderBtn { icon: "─"; tip: "最小化"; clicked => { root.minimized = true; } }
+                HeaderBtn { icon: "☐"; tip: "最大化 / 还原"; clicked => { root.maximized = !root.maximized; } }
+                HeaderBtn { icon: "✕"; tip: "关闭（最小化到托盘常驻）"; danger: true; clicked => { root.close-requested(); } }
             }
         }
 
@@ -447,31 +494,33 @@ export component AppWindow inherits Window {
             Rectangle {
                 width: 196px;
                 background: AppTheme.sidebar;
+                // 右缘分隔线：亮色下侧边栏(#eef2f8)与内容区(#f4f6fa)几乎同色，补一条竖线
+                Rectangle { x: parent.width - 1px; width: 1px; height: 100%; background: AppTheme.border; }
                 VerticalLayout {
                 padding: 12px;
                 spacing: 4px;
-                Text { text: "总览"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                Text { text: "总览"; font-size: 13px; color: AppTheme.text-muted; x: 12px; width: 172px; }
                 NavButton { label: "健康总览"; icon: "◈"; selected: root.active-page == "overview"; clicked => { root.select-page("overview"); } }
                 Rectangle { height: 1px; background: AppTheme.border; }
-                Text { text: "清理与优化"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                Text { text: "清理与优化"; font-size: 13px; color: AppTheme.text-muted; x: 12px; width: 172px; }
                 NavButton { label: "内存释放"; icon: "▤"; selected: root.active-page == "memory"; clicked => { root.select-page("memory"); } }
                 NavButton { label: "僵尸进程"; icon: "⚠"; selected: root.active-page == "process"; clicked => { root.select-page("process"); } }
                 NavButton { label: "大文件与垃圾"; icon: "▣"; selected: root.active-page == "files"; clicked => { root.select-page("files"); } }
                 NavButton { label: "不常用软件"; icon: "▦"; selected: root.active-page == "packages"; clicked => { root.select-page("packages"); } }
                 NavButton { label: "deb / libc 修复"; icon: "✚"; selected: root.active-page == "deb"; clicked => { root.select-page("deb"); } }
                 Rectangle { height: 1px; background: AppTheme.border; }
-                Text { text: "系统管理"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                Text { text: "系统管理"; font-size: 13px; color: AppTheme.text-muted; x: 12px; width: 172px; }
                 NavButton { label: "启动项管理"; icon: "⚡"; selected: root.active-page == "autostart"; clicked => { root.select-page("autostart"); } }
                 NavButton { label: "系统服务"; icon: "⚙"; selected: root.active-page == "services"; clicked => { root.select-page("services"); } }
                 NavButton { label: "文件搬家"; icon: "⇄"; selected: root.active-page == "migrate"; clicked => { root.select-page("migrate"); } }
                 Rectangle { height: 1px; background: AppTheme.border; }
-                Text { text: "任务管理器"; font-size: 11px; color: AppTheme.text-muted; x: 12px; width: 172px; }
+                Text { text: "任务管理器"; font-size: 13px; color: AppTheme.text-muted; x: 12px; width: 172px; }
                 NavButton { label: "进程"; icon: "▦"; selected: root.active-page == "tm-process"; clicked => { root.select-page("tm-process"); } }
                 NavButton { label: "性能"; icon: "◈"; selected: root.active-page == "tm-performance"; clicked => { root.select-page("tm-performance"); } }
                 NavButton { label: "资源"; icon: "▣"; selected: root.active-page == "tm-resource"; clicked => { root.select-page("tm-resource"); } }
                 NavButton { label: "连接"; icon: "⇄"; selected: root.active-page == "tm-connection"; clicked => { root.select-page("tm-connection"); } }
                 Rectangle { vertical-stretch: 1; }
-                NavButton { label: "日志与回滚"; icon: "↺"; selected: root.active-page == "logs"; clicked => { root.select-page("logs"); } }
+                NavButton { label: "审计日志"; icon: "☰"; selected: root.active-page == "logs"; clicked => { root.select-page("logs"); } }
                 }
             }
 
@@ -506,9 +555,11 @@ export component AppWindow inherits Window {
 
                             Card {
                                 HorizontalLayout { spacing: 10px;
-                                    Text { text: "内存构成"; font-size: 15px; font-weight: 700; color: AppTheme.text; }
+                                    Text { text: "内存构成"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: "应用占用 " + root.mem-used-pct + "% · 可回收缓存 " + root.mem-cache-pct + "%"; font-size: 12px; color: AppTheme.text-muted; }
+                                    Text { text: "应用占用 " + root.mem-used-pct + "% · 可回收缓存 " + root.mem-cache-pct + "%"; font-size: 14px; color: AppTheme.text-muted; }
+                                    // 刷新：从 Header 挪入总览页，刷新健康总览的环境与资源数据
+                                    Button { text: "↻ 刷新"; min-width: 76px; clicked => { root.refresh(); } }
                                 }
                                 Rectangle { height: 18px; border-radius: 9px; background: AppTheme.panel-alt; clip: true;
                                     Rectangle { x: 0px; y: 0px; height: 18px; width: parent.width * root.mem-used-pct / 100.0; background: AppTheme.accent; }
@@ -516,15 +567,15 @@ export component AppWindow inherits Window {
                                 }
                                 HorizontalLayout { spacing: 16px;
                                     Rectangle { width: 10px; height: 10px; background: AppTheme.accent; border-radius: 3px; }
-                                    Text { text: "应用占用（不可清理）"; font-size: 12px; color: AppTheme.text-muted; }
+                                    Text { text: "应用占用（不可清理）"; font-size: 14px; color: AppTheme.text-muted; }
                                     Rectangle { width: 10px; height: 10px; background: AppTheme.low; border-radius: 3px; }
-                                    Text { text: "buff/cache（可回收）"; font-size: 12px; color: AppTheme.text-muted; }
+                                    Text { text: "buff/cache（可回收）"; font-size: 14px; color: AppTheme.text-muted; }
                                 }
                             }
 
                             Card {
                                 HorizontalLayout { spacing: 10px;
-                                    Text { text: "一键体检建议"; font-size: 15px; font-weight: 700; color: AppTheme.text; }
+                                    Text { text: "一键体检建议"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
                                     Badge { label: "低风险 默认勾选"; fg: AppTheme.low; bg: AppTheme.low-bg; }
                                     Badge { label: "需确认"; fg: AppTheme.medium; bg: AppTheme.medium-bg; }
                                     Badge { label: "高风险 锁定"; fg: AppTheme.high; bg: AppTheme.high-bg; }
@@ -541,10 +592,10 @@ export component AppWindow inherits Window {
                                         spacing: 12px;
                                         RiskBadge { label: item.risk; level: item.risk-level; }
                                         VerticalLayout { horizontal-stretch: 1; spacing: 2px;
-                                            Text { text: item.title; font-size: 14px; font-weight: 600; color: AppTheme.text; }
-                                            Text { text: item.detail; font-size: 12px; color: AppTheme.text-muted; }
+                                            Text { text: item.title; font-size: 16px; font-weight: 600; color: AppTheme.text; }
+                                            Text { text: item.detail; font-size: 14px; color: AppTheme.text-muted; }
                                         }
-                                        Text { text: item.estimate; font-size: 13px; font-weight: 600; color: AppTheme.text; vertical-alignment: center; }
+                                        Text { text: item.estimate; font-size: 15px; font-weight: 600; color: AppTheme.text; vertical-alignment: center; }
                                         Button { text: "执行"; clicked => { root.execute-advice(i); } }
                                     }
                                 }
@@ -553,13 +604,13 @@ export component AppWindow inherits Window {
 
                         // ---------- 内存释放 ----------
                         if root.active-page == "memory" : Card {
-                            Text { text: "内存释放"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "总内存 " + root.mem-total + " · 应用占用 " + root.mem-used + " · 可回收 buff/cache " + root.mem-reclaim; font-size: 14px; color: AppTheme.text-muted; }
+                            Text { text: "内存释放"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "总内存 " + root.mem-total + " · 应用占用 " + root.mem-used + " · 可回收 buff/cache " + root.mem-reclaim; font-size: 16px; color: AppTheme.text-muted; }
                             Rectangle { height: 22px; border-radius: 11px; background: AppTheme.panel-alt; clip: true;
                                 Rectangle { x: 0px; y: 0px; height: 22px; width: parent.width * root.mem-used-pct / 100.0; background: AppTheme.accent; }
                                 Rectangle { x: parent.width * root.mem-used-pct / 100.0; y: 0px; height: 22px; width: parent.width * root.mem-cache-pct / 100.0; background: AppTheme.low; }
                             }
-                            Text { text: "说明：Linux 的 buff/cache 是可回收的文件缓存，清理后可能短暂影响文件读取性能；不会释放应用已占用的内存，也无需写入 swap 归零。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "说明：Linux 的 buff/cache 是可回收的文件缓存，清理后可能短暂影响文件读取性能；不会释放应用已占用的内存，也无需写入 swap 归零。"; font-size: 15px; color: AppTheme.text-muted; wrap: word-wrap; }
                             // 紧凑按钮行：vertical-stretch:0 防止被卡片纵向拉高，
                             // 右侧 spacer 吃掉剩余宽度，按钮按文字内容自适应而非均分整行
                             HorizontalLayout { spacing: 8px; vertical-stretch: 0;
@@ -568,27 +619,27 @@ export component AppWindow inherits Window {
                                 Button { text: "级别 3 · 全部缓存"; clicked => { root.drop-caches(3); } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
-                            Text { text: "点击即执行：经 pkexec 白名单 root Helper 与 polkit 授权，写入审计日志并支持回滚。"; font-size: 12px; color: AppTheme.text-muted; }
+                            Text { text: "点击即执行：经 pkexec 白名单 root Helper 与 polkit 授权，写入审计日志并支持回滚。"; font-size: 14px; color: AppTheme.text-muted; }
                             // 吸收卡片下方空白，避免 VerticalLayout 把上方元素（含按钮行）均分拉伸
                             Rectangle { vertical-stretch: 1; }
                         }
 
                         // ---------- 僵尸进程：扫描 → 勾选 → 结束所选 ----------
                         if root.active-page == "process" : Card {
-                            Text { text: "僵尸进程处置（当前 " + root.zombie-count + " 个）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "① 重新扫描 → ② 勾选要结束的僵尸（全选 / 全不选 / 逐个选择）→ ③ 点击「结束所选进程」。僵尸已退出、无法直接 kill，实际执行的是向选中项的父进程发送 SIGCHLD 促其 waitpid() 回收；PID 1 与 KYSEC 保护进程自动置灰不可选。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "僵尸进程处置（当前 " + root.zombie-count + " 个）"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "① 重新扫描 → ② 勾选要结束的僵尸（全选 / 全不选 / 逐个选择）→ ③ 点击「结束所选进程」。僵尸已退出、无法直接 kill，实际执行的是向选中项的父进程发送 SIGCHLD 促其 waitpid() 回收；PID 1 与 KYSEC 保护进程自动置灰不可选。"; font-size: 15px; color: AppTheme.text-muted; wrap: word-wrap; }
                             if root.zombie-count == 0 : InfoBox { bg: AppTheme.low-bg; border-c: AppTheme.low-bg;
-                                Text { text: "✓ 当前无僵尸进程，系统状态良好"; font-size: 14px; color: AppTheme.low; } }
+                                Text { text: "✓ 当前无僵尸进程，系统状态良好"; font-size: 16px; color: AppTheme.low; } }
                             InfoBox { pad: 10px; min-h: 90px; vertical-stretch: 1;
-                                Text { text: "僵尸明细（已选 " + root.zombie-selected-count + " 项）"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; }
+                                Text { text: "僵尸明细（已选 " + root.zombie-selected-count + " 项）"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; }
                                 for z[idx] in root.zombie-rows : Rectangle {
                                     background: AppTheme.panel-alt; border-radius: 6px;
                                     HorizontalLayout { padding: 8px; spacing: 8px;
                                         CheckTile { checked: z.selected; can-check: !z.protected;
                                             toggled => { root.zombie-toggle(idx); } }
                                         VerticalLayout { horizontal-stretch: 1; spacing: 2px;
-                                            Text { text: "PID " + z.pid + " · " + z.comm; font-size: 13px; font-weight: 600; color: AppTheme.text; }
-                                            Text { text: "父进程 " + z.ppid + " (" + z.parent-comm + ") · " + z.advice; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+                                            Text { text: "PID " + z.pid + " · " + z.comm; font-size: 15px; font-weight: 600; color: AppTheme.text; }
+                                            Text { text: "父进程 " + z.ppid + " (" + z.parent-comm + ") · " + z.advice; font-size: 13px; color: AppTheme.text-muted; overflow: elide; }
                                         }
                                         if z.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
                                     }
@@ -598,7 +649,7 @@ export component AppWindow inherits Window {
                                 Button { text: "重新扫描"; clicked => { root.zombie-scan(); } }
                                 Button { text: "全选"; clicked => { root.zombie-select-all(); } }
                                 Button { text: "全不选"; clicked => { root.zombie-select-none(); } }
-                                Text { text: "已选 " + root.zombie-selected-count + " 项"; font-size: 13px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: "已选 " + root.zombie-selected-count + " 项"; font-size: 15px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
                                 Button { text: "结束所选进程"; enabled: root.zombie-selected-count > 0; clicked => { root.zombie-kill-selected(); } }
                             }
                         }
@@ -607,28 +658,28 @@ export component AppWindow inherits Window {
                         if root.active-page == "files" : VerticalLayout {
                             spacing: 14px;
                             Card {
-                                Text { text: "缓存与垃圾（合计 " + root.cache-total + "）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
-                                for line in root.cache-lines : Text { text: line; font-size: 13px; color: AppTheme.text; }
+                                Text { text: "缓存与垃圾（合计 " + root.cache-total + "）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                                for line in root.cache-lines : Text { text: line; font-size: 15px; color: AppTheme.text; }
                                 HorizontalLayout { spacing: 10px;
                                     Button { text: "执行缓存清理"; clicked => { root.clean-cache-plan(); } }
                                     Badge { label: "低风险项默认勾选"; fg: AppTheme.low; bg: AppTheme.low-bg; }
                                 }
                             }
                             Card {
-                                Text { text: "主目录大文件 Top 20（≥ 50 MiB，只读扫描）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
+                                Text { text: "主目录大文件 Top 20（≥ 50 MiB，只读扫描）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
                                 HorizontalLayout { padding: 6px;
-                                    Text { text: "路径"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
-                                    Text { text: "大小"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 90px; }
-                                    Text { text: "修改"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 70px; }
-                                    Text { text: "风险"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 70px; }
-                                    Text { text: "操作"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 80px; }
+                                    Text { text: "路径"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                    Text { text: "大小"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 90px; }
+                                    Text { text: "修改"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 70px; }
+                                    Text { text: "风险"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 70px; }
+                                    Text { text: "操作"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 80px; }
                                 }
                                 for f[idx] in root.file-rows : Rectangle {
                                     background: AppTheme.panel-alt; border-radius: 6px;
                                     HorizontalLayout { padding: 7px; spacing: 6px;
-                                        Text { text: f.path; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
-                                        Text { text: f.size; font-size: 12px; font-weight: 600; color: AppTheme.text; width: 90px; }
-                                        Text { text: f.days + " 天前"; font-size: 12px; color: AppTheme.text-muted; width: 70px; }
+                                        Text { text: f.path; font-size: 14px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                        Text { text: f.size; font-size: 14px; font-weight: 600; color: AppTheme.text; width: 90px; }
+                                        Text { text: f.days + " 天前"; font-size: 14px; color: AppTheme.text-muted; width: 70px; }
                                         RiskBadge { label: f.risk; level: f.risk-level; }
                                         Button { text: "移入回收站"; min-width: 80px; clicked => { root.file-plan(idx); } }
                                     }
@@ -638,15 +689,15 @@ export component AppWindow inherits Window {
 
                         // ---------- 不常用软件 ----------
                         if root.active-page == "packages" : Card {
-                            Text { text: "已安装软件包（按体积排序，共 " + root.package-count + " 项）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "保护 kylin-* / ukui-* / dde-* / libc6 等系统元包；点击「执行卸载」前先模拟依赖并备份 dpkg 状态快照。"; font-size: 12px; color: AppTheme.text-muted; }
+                            Text { text: "已安装软件包（按体积排序，共 " + root.package-count + " 项）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "保护 kylin-* / ukui-* / dde-* / libc6 等系统元包；点击「执行卸载」前先模拟依赖并备份 dpkg 状态快照。"; font-size: 14px; color: AppTheme.text-muted; }
                             for p[idx] in root.package-rows : Rectangle {
                                 background: AppTheme.panel-alt; border-radius: 6px;
                                 HorizontalLayout { padding: 7px; spacing: 8px;
-                                    Text { text: p.name; font-size: 13px; font-weight: 600; color: AppTheme.text; width: 220px; overflow: elide; }
-                                    Text { text: p.version; font-size: 12px; color: AppTheme.text-muted; width: 130px; overflow: elide; }
-                                    Text { text: p.size; font-size: 12px; color: AppTheme.text; width: 90px; }
-                                    Text { text: p.suggestion; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                    Text { text: p.name; font-size: 15px; font-weight: 600; color: AppTheme.text; width: 220px; overflow: elide; }
+                                    Text { text: p.version; font-size: 14px; color: AppTheme.text-muted; width: 130px; overflow: elide; }
+                                    Text { text: p.size; font-size: 14px; color: AppTheme.text; width: 90px; }
+                                    Text { text: p.suggestion; font-size: 14px; color: AppTheme.text-muted; horizontal-stretch: 1; }
                                     if p.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
                                     Button { text: "执行卸载"; min-width: 90px; enabled: !p.protected; clicked => { root.package-plan(idx); } }
                                 }
@@ -655,10 +706,10 @@ export component AppWindow inherits Window {
 
                         // ---------- deb / libc 修复 ----------
                         if root.active-page == "deb" : Card {
-                            Text { text: "deb 安装 / glibc 版本不匹配诊断"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "纯 Rust 解析 ELF 的 .gnu.version_r（DT_VERNEED），精确列出所需 GLIBC_x.y 符号版本，与本机 glibc 基线比对。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "deb 安装 / glibc 版本不匹配诊断"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "纯 Rust 解析 ELF 的 .gnu.version_r（DT_VERNEED），精确列出所需 GLIBC_x.y 符号版本，与本机 glibc 基线比对。"; font-size: 15px; color: AppTheme.text-muted; wrap: word-wrap; }
                             HorizontalLayout { spacing: 10px; vertical-stretch: 0;
-                                LineEdit { placeholder-text: "输入 ELF 或 .deb 绝对路径，或点「浏览…」选择"; text: root.diag-input; horizontal-stretch: 1; font-size: 14px;
+                                LineEdit { placeholder-text: "输入 ELF 或 .deb 绝对路径，或点「浏览…」选择"; text: root.diag-input; horizontal-stretch: 1; font-size: 16px;
                                     edited => { root.diag-input = self.text; }
                                     accepted => { root.diagnose-file(self.text); }
                                 }
@@ -666,25 +717,25 @@ export component AppWindow inherits Window {
                                 Button { text: "诊断"; min-width: 76px; clicked => { root.diagnose-file(root.diag-input); } }
                             }
                             InfoBox { min-h: 140px;
-                                Text { text: root.diagnosis-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                                Text { text: root.diagnosis-text; font-size: 15px; color: AppTheme.text; wrap: word-wrap; }
                             }
                             HorizontalLayout { spacing: 10px;
                                 Button { text: "执行修复方案评估"; clicked => { root.deb-fix-plan(); } }
                                 Button { text: "重新诊断"; clicked => { root.diagnose-file(root.diag-input); } }
                             }
-                            Text { text: "修复路径：A 匹配源版本/降级 → B 私有 libc 隔离 → C 容器/AppImage → D 实验兜底。硬性红线：严禁升级或替换系统 libc6。"; font-size: 12px; color: AppTheme.high; wrap: word-wrap; }
+                            Text { text: "修复路径：A 匹配源版本/降级 → B 私有 libc 隔离 → C 容器/AppImage → D 实验兜底。硬性红线：严禁升级或替换系统 libc6。"; font-size: 14px; color: AppTheme.high; wrap: word-wrap; }
                         }
 
                         // ---------- 启动项管理 ----------
                         if root.active-page == "autostart" : Card {
-                            Text { text: "启动项管理（XDG 自动启动，" + root.autostart-count + " 项）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "禁用系统级 XDG 项采用用户目录同名 .desktop + Hidden=true 可逆覆盖：无需 root、不被系统更新覆盖、删除覆盖即恢复。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "启动项管理（XDG 自动启动，" + root.autostart-count + " 项）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "禁用系统级 XDG 项采用用户目录同名 .desktop + Hidden=true 可逆覆盖：无需 root、不被系统更新覆盖、删除覆盖即恢复。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
                             for a in root.autostart-rows : Rectangle {
                                 background: AppTheme.panel-alt; border-radius: 6px;
                                 HorizontalLayout { padding: 8px; spacing: 10px;
                                     VerticalLayout { horizontal-stretch: 1; spacing: 2px;
-                                        Text { text: a.name; font-size: 13px; font-weight: 600; color: AppTheme.text; }
-                                        Text { text: a.source + " · " + a.exec; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+                                        Text { text: a.name; font-size: 15px; font-weight: 600; color: AppTheme.text; }
+                                        Text { text: a.source + " · " + a.exec; font-size: 13px; color: AppTheme.text-muted; overflow: elide; }
                                     }
                                     if a.protected : Badge { label: "系统保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
                                     Switch { checked: a.enabled; enabled: !a.protected; toggled => { root.autostart-toggle(a.name, self.checked); } }
@@ -694,19 +745,19 @@ export component AppWindow inherits Window {
 
                         // ---------- 系统服务 ----------
                         if root.active-page == "services" : Card {
-                            Text { text: "系统服务管理（" + root.service-count + " 项 · 运行态 / 自启态正交）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "运行态 start/stop 立即生效、重启后按自启态恢复；自启态 enable/disable 下次开机生效。默认禁用 mask，变更前保存状态快照。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "系统服务管理（" + root.service-count + " 项 · 运行态 / 自启态正交）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "运行态 start/stop 立即生效、重启后按自启态恢复；自启态 enable/disable 下次开机生效。默认禁用 mask，变更前保存状态快照。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
                             HorizontalLayout { padding: 6px;
-                                Text { text: "服务单元"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
-                                Text { text: "运行态 (Active)"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 130px; horizontal-alignment: center; }
-                                Text { text: "自启态 (Enabled)"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 130px; horizontal-alignment: center; }
+                                Text { text: "服务单元"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                Text { text: "运行态 (Active)"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 130px; horizontal-alignment: center; }
+                                Text { text: "自启态 (Enabled)"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 130px; horizontal-alignment: center; }
                             }
                             for s in root.service-rows : Rectangle {
                                 background: AppTheme.panel-alt; border-radius: 6px;
                                 HorizontalLayout { padding: 7px; spacing: 8px;
                                     VerticalLayout { horizontal-stretch: 1; spacing: 2px;
-                                        Text { text: s.unit; font-size: 13px; font-weight: 600; color: AppTheme.text; }
-                                        Text { text: s.description; font-size: 11px; color: AppTheme.text-muted; overflow: elide; }
+                                        Text { text: s.unit; font-size: 15px; font-weight: 600; color: AppTheme.text; }
+                                        Text { text: s.description; font-size: 13px; color: AppTheme.text-muted; overflow: elide; }
                                     }
                                     if s.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
                                     Rectangle { width: 130px;
@@ -723,30 +774,30 @@ export component AppWindow inherits Window {
                         if root.active-page == "migrate" : VerticalLayout {
                             spacing: 14px;
                             Card {
-                                Text { text: "文件 / 目录搬家（跨硬盘 / 挂载点）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                                Text { text: "数据安全红线：先复制 → 完整性校验 → 保留源观察 → 确认后删源；任何一步失败绝不删源，生成 manifest 支持一键回滚。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
+                                Text { text: "文件 / 目录搬家（跨硬盘 / 挂载点）"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                                Text { text: "数据安全红线：先复制 → 完整性校验 → 保留源观察 → 确认后删源；任何一步失败绝不删源，生成 manifest 支持一键回滚。"; font-size: 15px; color: AppTheme.text-muted; wrap: word-wrap; }
                                 HorizontalLayout { spacing: 12px;
                                     InfoBox { pad: 12px; horizontal-stretch: 1;
                                         VerticalLayout { spacing: 8px;
-                                            Text { text: "源路径"; font-size: 13px; font-weight: 700; color: AppTheme.accent; }
+                                            Text { text: "源路径"; font-size: 15px; font-weight: 700; color: AppTheme.accent; }
                                             HorizontalLayout { spacing: 8px; vertical-stretch: 0;
-                                                LineEdit { placeholder-text: "选择要搬家的文件或目录"; font-size: 13px; text: root.migrate-source; horizontal-stretch: 1;
+                                                LineEdit { placeholder-text: "选择要搬家的文件或目录"; font-size: 15px; text: root.migrate-source; horizontal-stretch: 1;
                                                     edited => { root.migrate-source = self.text; } }
                                                 Button { text: "浏览…"; min-width: 84px; clicked => { root.open-picker("migrate-source"); } }
                                             }
-                                            Text { text: "同设备 rename(2) 原子秒搬"; font-size: 12px; color: AppTheme.text-muted; }
+                                            Text { text: "同设备 rename(2) 原子秒搬"; font-size: 14px; color: AppTheme.text-muted; }
                                         }
                                     }
-                                    Text { text: "⇄"; font-size: 27px; color: AppTheme.accent; vertical-alignment: center; }
+                                    Text { text: "⇄"; font-size: 29px; color: AppTheme.accent; vertical-alignment: center; }
                                     InfoBox { pad: 12px; horizontal-stretch: 1;
                                         VerticalLayout { spacing: 8px;
-                                            Text { text: "目标挂载"; font-size: 13px; font-weight: 700; color: AppTheme.low; }
+                                            Text { text: "目标挂载"; font-size: 15px; font-weight: 700; color: AppTheme.low; }
                                             HorizontalLayout { spacing: 8px; vertical-stretch: 0;
-                                                LineEdit { placeholder-text: "选择目标盘或挂载目录"; font-size: 13px; text: root.migrate-target; horizontal-stretch: 1;
+                                                LineEdit { placeholder-text: "选择目标盘或挂载目录"; font-size: 15px; text: root.migrate-target; horizontal-stretch: 1;
                                                     edited => { root.migrate-target = self.text; } }
                                                 Button { text: "浏览…"; min-width: 84px; clicked => { root.open-picker("migrate-target"); } }
                                             }
-                                            Text { text: "跨设备 rsync -aHAX --checksum · 可在下方拓扑点「设为目标」"; font-size: 12px; color: AppTheme.text-muted; }
+                                            Text { text: "跨设备 rsync -aHAX --checksum · 可在下方拓扑点「设为目标」"; font-size: 14px; color: AppTheme.text-muted; }
                                         }
                                     }
                                 }
@@ -756,15 +807,15 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Card {
-                                Text { text: "本机挂载拓扑（lsblk / findmnt / fstab）"; font-size: 15px; font-weight: 700; color: AppTheme.text; }
+                                Text { text: "本机挂载拓扑（lsblk / findmnt / fstab）"; font-size: 17px; font-weight: 700; color: AppTheme.text; }
                                 for m[idx] in root.mount-rows : Rectangle {
                                     background: AppTheme.panel-alt; border-radius: 6px;
                                     HorizontalLayout { padding: 8px; spacing: 10px;
-                                        Text { text: m.device; font-size: 13px; font-weight: 600; color: AppTheme.text; width: 110px; }
-                                        Text { text: m.mountpoint == "" ? "未挂载" : m.mountpoint; font-size: 13px; color: AppTheme.text; width: 160px; }
-                                        Text { text: m.fstype; font-size: 12px; color: AppTheme.text-muted; width: 90px; }
-                                        Text { text: m.size; font-size: 12px; color: AppTheme.text-muted; width: 90px; }
-                                        Text { text: "可用 " + m.avail; font-size: 12px; color: AppTheme.low; horizontal-stretch: 1; }
+                                        Text { text: m.device; font-size: 15px; font-weight: 600; color: AppTheme.text; width: 110px; }
+                                        Text { text: m.mountpoint == "" ? "未挂载" : m.mountpoint; font-size: 15px; color: AppTheme.text; width: 160px; }
+                                        Text { text: m.fstype; font-size: 14px; color: AppTheme.text-muted; width: 90px; }
+                                        Text { text: m.size; font-size: 14px; color: AppTheme.text-muted; width: 90px; }
+                                        Text { text: "可用 " + m.avail; font-size: 14px; color: AppTheme.low; horizontal-stretch: 1; }
                                         if m.noauto : Badge { label: "noauto"; fg: AppTheme.medium; bg: AppTheme.medium-bg; }
                                         Button { text: "设为目标"; min-width: 90px; clicked => { root.migrate-select-target(idx); } }
                                     }
@@ -774,15 +825,15 @@ export component AppWindow inherits Window {
 
                         // ---------- 任务管理器：进程 ----------
                         if root.active-page == "tm-process" : Card {
-                            Text { text: "进程（/proc 只读采样 · 每 2 秒刷新）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "CPU 为两次采样的 utime+stime 差值 / USER_HZ，多核进程可超过 100%；内存为 VmRSS 常驻集（含共享页）。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "进程（/proc 只读采样 · 每 2 秒刷新）"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "CPU 为两次采样的 utime+stime 差值 / USER_HZ，多核进程可超过 100%；内存为 VmRSS 常驻集（含共享页）。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
                             HorizontalLayout { spacing: 8px; vertical-stretch: 0;
-                                LineEdit { placeholder-text: "搜索名称 / PID / 命令行"; text: root.tm-search; horizontal-stretch: 1; font-size: 13px;
+                                LineEdit { placeholder-text: "搜索名称 / PID / 命令行"; text: root.tm-search; horizontal-stretch: 1; font-size: 15px;
                                     edited => { root.tm-search = self.text; } }
                                 Button { text: "按 CPU"; min-width: 76px; clicked => { root.tm-set-sort(0); } }
                                 Button { text: "按内存"; min-width: 76px; clicked => { root.tm-set-sort(1); } }
                                 Button { text: "刷新"; min-width: 64px; clicked => { root.tm-refresh(); } }
-                                Text { text: "自动"; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; }
+                                Text { text: "自动"; font-size: 14px; color: AppTheme.text-muted; vertical-alignment: center; }
                                 Switch { checked: root.tm-auto; toggled => { root.tm-auto = self.checked; } }
                                 Button { text: "结束所选"; min-width: 88px; enabled: root.tm-selected-pid > 0; clicked => { root.tm-terminate(root.tm-selected-pid, "term"); } }
                                 Button { text: "强制结束"; min-width: 88px; enabled: root.tm-selected-pid > 0; clicked => { root.tm-terminate(root.tm-selected-pid, "kill"); } }
@@ -794,14 +845,14 @@ export component AppWindow inherits Window {
                                 ScrollView { width: 100%; height: 100%;
                                     VerticalLayout { padding: 6px; spacing: 4px; alignment: start;
                                         HorizontalLayout { padding: 4px; spacing: 8px; vertical-stretch: 0;
-                                            Text { text: "名称"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 190px; }
-                                            Text { text: "PID"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 62px; }
-                                            Text { text: "CPU"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 68px; }
-                                            Text { text: "内存"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 84px; }
-                                            Text { text: "线程"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 56px; }
-                                            Text { text: "FD"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 56px; }
-                                            Text { text: "状态"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 76px; }
-                                            Text { text: "用户"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                            Text { text: "名称"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 190px; }
+                                            Text { text: "PID"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 62px; }
+                                            Text { text: "CPU"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 68px; }
+                                            Text { text: "内存"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 84px; }
+                                            Text { text: "线程"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 56px; }
+                                            Text { text: "FD"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 56px; }
+                                            Text { text: "状态"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 76px; }
+                                            Text { text: "用户"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
                                         }
                                         for p[idx] in root.tm-process-rows : TouchArea {
                                             width: 100%; height: 32px;
@@ -810,14 +861,14 @@ export component AppWindow inherits Window {
                                                 width: 100%; height: 32px; border-radius: 5px;
                                                 background: p.pid == root.tm-selected-pid ? AppTheme.accent-soft : AppTheme.panel;
                                                 HorizontalLayout { padding: 6px; spacing: 8px;
-                                                    Text { text: p.name; font-size: 12px; color: AppTheme.text; width: 190px; overflow: elide; }
-                                                    Text { text: "" + p.pid; font-size: 12px; color: AppTheme.text-muted; width: 62px; }
-                                                    Text { text: p.cpu; font-size: 12px; color: AppTheme.accent; width: 68px; }
-                                                    Text { text: p.mem; font-size: 12px; color: AppTheme.text; width: 84px; }
-                                                    Text { text: p.threads; font-size: 12px; color: AppTheme.text-muted; width: 56px; }
-                                                    Text { text: p.fds; font-size: 12px; color: AppTheme.text-muted; width: 56px; }
-                                                    Text { text: p.state; font-size: 12px; color: AppTheme.text-muted; width: 76px; }
-                                                    Text { text: p.user; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: p.name; font-size: 14px; color: AppTheme.text; width: 190px; overflow: elide; }
+                                                    Text { text: "" + p.pid; font-size: 14px; color: AppTheme.text-muted; width: 62px; }
+                                                    Text { text: p.cpu; font-size: 14px; color: AppTheme.accent; width: 68px; }
+                                                    Text { text: p.mem; font-size: 14px; color: AppTheme.text; width: 84px; }
+                                                    Text { text: p.threads; font-size: 14px; color: AppTheme.text-muted; width: 56px; }
+                                                    Text { text: p.fds; font-size: 14px; color: AppTheme.text-muted; width: 56px; }
+                                                    Text { text: p.state; font-size: 14px; color: AppTheme.text-muted; width: 76px; }
+                                                    Text { text: p.user; font-size: 14px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
                                                     if p.protected : Badge { label: "保护"; fg: AppTheme.high; bg: AppTheme.high-bg; }
                                                 }
                                             }
@@ -826,64 +877,64 @@ export component AppWindow inherits Window {
                                 }
                             }
                             InfoBox { min-h: 58px; vertical-stretch: 0;
-                                Text { text: root.tm-selected-detail; font-size: 12px; color: AppTheme.text; wrap: word-wrap; }
+                                Text { text: root.tm-selected-detail; font-size: 14px; color: AppTheme.text; wrap: word-wrap; }
                             }
-                            Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; }
+                            Text { text: root.tm-status; font-size: 14px; color: AppTheme.text-muted; }
                         }
 
                         // ---------- 任务管理器：性能 ----------
                         if root.active-page == "tm-performance" : Card {
-                            Text { text: "性能（CPU 每核心 / 内存 / 磁盘 / 网络）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "性能（CPU 每核心 / 内存 / 磁盘 / 网络）"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
                             HorizontalLayout { spacing: 10px; vertical-stretch: 0;
                                 Button { text: "刷新采样"; min-width: 96px; clicked => { root.tm-refresh(); } }
-                                Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
-                                Text { text: "自动刷新"; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; }
+                                Text { text: root.tm-status; font-size: 14px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: "自动刷新"; font-size: 14px; color: AppTheme.text-muted; vertical-alignment: center; }
                                 Switch { checked: root.tm-auto; toggled => { root.tm-auto = self.checked; } }
                             }
                             InfoBox { min-h: 130px; vertical-stretch: 0;
-                                Text { text: root.tm-perf-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                                Text { text: root.tm-perf-text; font-size: 15px; color: AppTheme.text; wrap: word-wrap; }
                             }
-                            Text { text: "每核心占用（/proc/stat cpuN）"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "每核心占用（/proc/stat cpuN）"; font-size: 16px; font-weight: 700; color: AppTheme.text; }
                             Rectangle { vertical-stretch: 1; background: AppTheme.panel-alt; border-radius: 8px;
                                 border-width: 1px; border-color: AppTheme.border;
                                 ScrollView { width: 100%; height: 100%;
                                     VerticalLayout { padding: 8px; spacing: 6px; alignment: start;
                                         for c[idx] in root.tm-core-pcts : HorizontalLayout {
                                             spacing: 10px; vertical-stretch: 0;
-                                            Text { text: "核心 " + idx; font-size: 12px; color: AppTheme.text-muted; width: 76px; }
+                                            Text { text: "核心 " + idx; font-size: 14px; color: AppTheme.text-muted; width: 76px; }
                                             Rectangle { height: 14px; horizontal-stretch: 1; background: AppTheme.panel; border-radius: 7px; clip: true;
                                                 Rectangle { x: 0px; y: 0px; height: 14px; width: parent.width * c / 100; background: AppTheme.accent; }
                                             }
-                                            Text { text: root.tm-core-labels[idx]; font-size: 12px; color: AppTheme.text; width: 62px; horizontal-alignment: right; }
+                                            Text { text: root.tm-core-labels[idx]; font-size: 14px; color: AppTheme.text; width: 62px; horizontal-alignment: right; }
                                         }
                                     }
                                 }
                             }
-                            Text { text: "温度与频率取自 /sys/class/thermal 与 cpufreq；信创机型若无传感器则显示「不可用」，不做硬件探测写入。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "温度与频率取自 /sys/class/thermal 与 cpufreq；信创机型若无传感器则显示「不可用」，不做硬件探测写入。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
                         }
 
                         // ---------- 任务管理器：资源 ----------
                         if root.active-page == "tm-resource" : Card {
-                            Text { text: "资源（句柄 / 线程 / 分区容量）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "资源（句柄 / 线程 / 分区容量）"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
                             HorizontalLayout { spacing: 10px; vertical-stretch: 0;
                                 Button { text: "刷新采样"; min-width: 96px; clicked => { root.tm-refresh(); } }
-                                Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: root.tm-status; font-size: 14px; color: AppTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
                             }
                             InfoBox { min-h: 72px; vertical-stretch: 0;
-                                Text { text: root.tm-resource-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                                Text { text: root.tm-resource-text; font-size: 15px; color: AppTheme.text; wrap: word-wrap; }
                             }
                             HorizontalLayout { spacing: 12px; vertical-stretch: 1;
                                 Card { horizontal-stretch: 1;
-                                    Text { text: "文件描述符占用排行（Top 8）"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                    Text { text: "文件描述符占用排行（Top 8）"; font-size: 16px; font-weight: 700; color: AppTheme.text; }
                                     ScrollView { width: 100%; height: 100%;
                                         VerticalLayout { spacing: 4px; alignment: start;
                                             for f in root.tm-fd-rows : Rectangle {
                                                 background: AppTheme.panel-alt; border-radius: 5px;
                                                 HorizontalLayout { padding: 6px; spacing: 8px;
-                                                    Text { text: f.name; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
-                                                    Text { text: "PID " + f.pid; font-size: 12px; color: AppTheme.text-muted; width: 92px; }
-                                                    Text { text: f.threads + " 线程"; font-size: 12px; color: AppTheme.text-muted; width: 84px; }
-                                                    Text { text: f.fds + " FD"; font-size: 12px; color: AppTheme.accent; width: 76px; horizontal-alignment: right; }
+                                                    Text { text: f.name; font-size: 14px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: "PID " + f.pid; font-size: 14px; color: AppTheme.text-muted; width: 92px; }
+                                                    Text { text: f.threads + " 线程"; font-size: 14px; color: AppTheme.text-muted; width: 84px; }
+                                                    Text { text: f.fds + " FD"; font-size: 14px; color: AppTheme.accent; width: 76px; horizontal-alignment: right; }
                                                 }
                                             }
                                         }
@@ -891,15 +942,15 @@ export component AppWindow inherits Window {
                                     Rectangle { vertical-stretch: 1; }
                                 }
                                 Card { horizontal-stretch: 1;
-                                    Text { text: "分区容量（df -P -B1）"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                    Text { text: "分区容量（df -P -B1）"; font-size: 16px; font-weight: 700; color: AppTheme.text; }
                                     ScrollView { width: 100%; height: 100%;
                                         VerticalLayout { spacing: 8px; alignment: start;
                                             for d in root.tm-disk-rows : VerticalLayout { spacing: 3px; vertical-stretch: 0;
-                                                Text { text: d.mount + "  ·  " + d.fs; font-size: 12px; color: AppTheme.text; overflow: elide; }
+                                                Text { text: d.mount + "  ·  " + d.fs; font-size: 14px; color: AppTheme.text; overflow: elide; }
                                                 Rectangle { height: 12px; background: AppTheme.panel-alt; border-radius: 6px; clip: true;
                                                     Rectangle { x: 0px; y: 0px; height: 12px; width: parent.width * d.pct / 100; background: AppTheme.low; }
                                                 }
-                                                Text { text: d.used + " / " + d.total; font-size: 11px; color: AppTheme.text-muted; }
+                                                Text { text: d.used + " / " + d.total; font-size: 13px; color: AppTheme.text-muted; }
                                             }
                                         }
                                     }
@@ -910,10 +961,10 @@ export component AppWindow inherits Window {
 
                         // ---------- 任务管理器：连接 ----------
                         if root.active-page == "tm-connection" : Card {
-                            Text { text: "连接与端口（/proc/net/tcp* · inode → 进程）"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "按端口查找连接及所属进程；点击行选中进程后可结束。麒麟下断开单条连接需内核能力，本页只做只读定位。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            Text { text: "连接与端口（/proc/net/tcp* · inode → 进程）"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "按端口查找连接及所属进程；点击行选中进程后可结束。麒麟下断开单条连接需内核能力，本页只做只读定位。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
                             HorizontalLayout { spacing: 8px; vertical-stretch: 0;
-                                LineEdit { placeholder-text: "按端口筛选，如 22 / 8080"; text: root.tm-port; horizontal-stretch: 1; font-size: 13px;
+                                LineEdit { placeholder-text: "按端口筛选，如 22 / 8080"; text: root.tm-port; horizontal-stretch: 1; font-size: 15px;
                                     edited => { root.tm-port = self.text; }
                                     accepted => { root.tm-apply-filter(); } }
                                 Button { text: "按端口查找"; min-width: 100px; clicked => { root.tm-apply-filter(); } }
@@ -926,12 +977,12 @@ export component AppWindow inherits Window {
                                 ScrollView { width: 100%; height: 100%;
                                     VerticalLayout { padding: 6px; spacing: 4px; alignment: start;
                                         HorizontalLayout { padding: 4px; spacing: 8px; vertical-stretch: 0;
-                                            Text { text: "协议"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 60px; }
-                                            Text { text: "本地地址"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
-                                            Text { text: "远端地址"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
-                                            Text { text: "状态"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 92px; }
-                                            Text { text: "PID"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 68px; }
-                                            Text { text: "进程"; font-size: 12px; font-weight: 700; color: AppTheme.text-muted; width: 140px; }
+                                            Text { text: "协议"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 60px; }
+                                            Text { text: "本地地址"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                            Text { text: "远端地址"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; horizontal-stretch: 1; }
+                                            Text { text: "状态"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 92px; }
+                                            Text { text: "PID"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 68px; }
+                                            Text { text: "进程"; font-size: 14px; font-weight: 700; color: AppTheme.text-muted; width: 140px; }
                                         }
                                         for c in root.tm-conn-rows : TouchArea {
                                             width: 100%; height: 32px;
@@ -940,32 +991,31 @@ export component AppWindow inherits Window {
                                                 width: 100%; height: 32px; border-radius: 5px;
                                                 background: c.pid == root.tm-selected-pid && c.pid > 0 ? AppTheme.accent-soft : AppTheme.panel;
                                                 HorizontalLayout { padding: 6px; spacing: 8px;
-                                                    Text { text: c.proto; font-size: 12px; color: AppTheme.accent; width: 60px; }
-                                                    Text { text: c.local; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
-                                                    Text { text: c.remote; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
-                                                    Text { text: c.state; font-size: 12px; color: AppTheme.text-muted; width: 92px; }
-                                                    Text { text: c.pid > 0 ? "" + c.pid : "—"; font-size: 12px; color: AppTheme.text-muted; width: 68px; }
-                                                    Text { text: c.proc-name; font-size: 12px; color: AppTheme.text; width: 140px; overflow: elide; }
+                                                    Text { text: c.proto; font-size: 14px; color: AppTheme.accent; width: 60px; }
+                                                    Text { text: c.local; font-size: 14px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: c.remote; font-size: 14px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                    Text { text: c.state; font-size: 14px; color: AppTheme.text-muted; width: 92px; }
+                                                    Text { text: c.pid > 0 ? "" + c.pid : "—"; font-size: 14px; color: AppTheme.text-muted; width: 68px; }
+                                                    Text { text: c.proc-name; font-size: 14px; color: AppTheme.text; width: 140px; overflow: elide; }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                            Text { text: root.tm-status; font-size: 12px; color: AppTheme.text-muted; }
+                            Text { text: root.tm-status; font-size: 14px; color: AppTheme.text-muted; }
                         }
 
-                        // ---------- 日志与回滚 ----------
+                        // ---------- 审计日志（回滚入口统一收敛到底部状态条的「回滚中心」） ----------
                         if root.active-page == "logs" : Card {
-                            Text { text: "审计日志与回滚中心"; font-size: 19px; font-weight: 700; color: AppTheme.text; }
-                            Text { text: "所有受控操作记录于 /var/log/kylin-cleaner/audit.log，变更前快照备份至 /var/backups/kylin-cleaner/<时间戳>/，支持一键恢复。"; font-size: 13px; color: AppTheme.text-muted; wrap: word-wrap; }
-                            InfoBox { min-h: 120px;
-                                Text { text: root.log-text; font-size: 13px; color: AppTheme.text; wrap: word-wrap; }
+                            Text { text: "审计日志"; font-size: 21px; font-weight: 700; color: AppTheme.text; }
+                            Text { text: "所有受控操作记录于 /var/log/kylin-cleaner/audit.log，变更前快照备份至 /var/backups/kylin-cleaner/<时间戳>/；如需查看操作记录或回滚，点击底部状态条的「回滚中心」。"; font-size: 15px; color: AppTheme.text-muted; wrap: word-wrap; }
+                            InfoBox { min-h: 120px; vertical-stretch: 1;
+                                Text { text: root.log-text; font-size: 15px; color: AppTheme.text; wrap: word-wrap; }
                             }
-                            HorizontalLayout { spacing: 10px;
+                            HorizontalLayout { spacing: 10px; vertical-stretch: 0;
                                 Button { text: "刷新日志"; clicked => { root.refresh-logs(); } }
-                                Button { text: "打开回滚中心"; clicked => { root.open-rollback-center(); } }
-                                Button { text: "立即回滚"; clicked => { root.rollback(); } }
+                                Rectangle { horizontal-stretch: 1; }
                             }
                         }
                     }
@@ -975,11 +1025,13 @@ export component AppWindow inherits Window {
                 Rectangle {
                     height: 34px;
                     background: AppTheme.panel;
+                    // 顶边分隔线：亮色下状态条(白)与内容区背景差异小，补一条 1px 线
+                    Rectangle { y: 0px; height: 1px; width: 100%; background: AppTheme.border; }
                     HorizontalLayout {
                         padding-left: 18px;
                         padding-right: 18px;
                         spacing: 14px;
-                        Text { text: root.status-message; font-size: 12px; color: AppTheme.text-muted; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Text { text: root.status-message; font-size: 14px; color: AppTheme.text-muted; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         Badge { label: "KYSEC 只读检测"; fg: AppTheme.medium; bg: AppTheme.medium-bg; }
                         Button { text: "回滚中心"; min-width: 96px; clicked => { root.open-rollback-center(); } }
                     }
@@ -990,6 +1042,16 @@ export component AppWindow inherits Window {
     }
     // 操作不再有「生成计划 → 确认执行」两阶段：功能按钮点击即真实执行，
     // 执行期间由 Loading 遮罩反馈，结果由 Toast / 状态条 / 回滚中心记录呈现。
+
+    // ===== 窗口外沿描边：no-frame 后没有系统边框，亮色桌面上窗口与背景/其他窗口
+    // 缺少轮廓区分。纯描边矩形叠在内容之上（内部透明），不拦截任何鼠标事件，
+    // 回滚中心/目录选择器/Toast 等弹窗声明在其后，依然覆盖在本描边之上。 =====
+    Rectangle {
+        x: 0px; y: 0px; width: 100%; height: 100%;
+        border-width: 1px;
+        border-color: AppTheme.frame;
+        background: transparent;
+    }
 
     // ===== 回滚中心：最近 50 个操作 + 执行结果 + 立即回滚 =====
     if root.rollback-center-open : Rectangle {
@@ -1011,14 +1073,14 @@ export component AppWindow inherits Window {
                     drop-shadow-offset-y: 8px;
                     VerticalLayout { padding: 18px; spacing: 12px;
                         HorizontalLayout { spacing: 10px;
-                            Text { text: "回滚中心 · 最近操作记录"; font-size: 19px; font-weight: 700; color: AppTheme.text; horizontal-stretch: 1; }
-                            Text { text: root.operation-count-text; font-size: 13px; color: AppTheme.text-muted; vertical-alignment: center; }
+                            Text { text: "回滚中心 · 最近操作记录"; font-size: 21px; font-weight: 700; color: AppTheme.text; horizontal-stretch: 1; }
+                            Text { text: root.operation-count-text; font-size: 15px; color: AppTheme.text-muted; vertical-alignment: center; }
                             Button { text: "× 关闭"; min-width: 76px; clicked => { root.close-rollback-center(); } }
                         }
-                        Text { text: "最多保留最近 50 个操作（最新在前）；选中一条可查看命令与执行结果，点「立即回滚」按快照恢复。"; font-size: 12px; color: AppTheme.text-muted; }
+                        Text { text: "最多保留最近 50 个操作（最新在前）；选中一条可查看命令与执行结果，点「立即回滚」按快照恢复。"; font-size: 14px; color: AppTheme.text-muted; }
                         HorizontalLayout { vertical-stretch: 1; spacing: 12px;
                             Card { horizontal-stretch: 1;
-                                Text { text: "操作列表"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                Text { text: "操作列表"; font-size: 16px; font-weight: 700; color: AppTheme.text; }
                                 ScrollView { vertical-stretch: 1;
                                     VerticalLayout { spacing: 6px; padding-right: 6px;
                                         for op in root.operation-rows : TouchArea {
@@ -1028,9 +1090,9 @@ export component AppWindow inherits Window {
                                                 background: op.id == root.operation-selected ? AppTheme.accent-soft : AppTheme.panel-alt;
                                                 border-radius: 6px;
                                                 HorizontalLayout { padding: 8px; spacing: 10px;
-                                                    Text { text: op.time; font-size: 12px; color: AppTheme.text-muted; width: 62px; vertical-alignment: center; }
-                                                    Text { text: op.module; font-size: 12px; color: AppTheme.accent; width: 92px; vertical-alignment: center; overflow: elide; }
-                                                    Text { text: op.title; font-size: 12px; color: AppTheme.text; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: op.time; font-size: 14px; color: AppTheme.text-muted; width: 62px; vertical-alignment: center; }
+                                                    Text { text: op.module; font-size: 14px; color: AppTheme.accent; width: 92px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: op.title; font-size: 14px; color: AppTheme.text; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                                                     Badge { label: op.status;
                                                         fg: op.status-level == 0 ? AppTheme.low : op.status-level == 1 ? AppTheme.medium : AppTheme.high;
                                                         bg: op.status-level == 0 ? AppTheme.low-bg : op.status-level == 1 ? AppTheme.medium-bg : AppTheme.high-bg; }
@@ -1041,10 +1103,10 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Card { width: 340px;
-                                Text { text: "操作详情"; font-size: 14px; font-weight: 700; color: AppTheme.text; }
+                                Text { text: "操作详情"; font-size: 16px; font-weight: 700; color: AppTheme.text; }
                                 InfoBox { pad: 10px; vertical-stretch: 1;
                                     ScrollView { vertical-stretch: 1;
-                                        Text { text: root.operation-detail; width: 100%; font-size: 12px; color: AppTheme.text; wrap: word-wrap; }
+                                        Text { text: root.operation-detail; width: 100%; font-size: 14px; color: AppTheme.text; wrap: word-wrap; }
                                     }
                                 }
                                 HorizontalLayout { spacing: 8px;
@@ -1053,7 +1115,7 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        Text { text: "执行路径：pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute（polkit 授权，写入 /var/log/kylin-cleaner/audit.log）。点击功能按钮即真实执行，回滚按 manifest 与状态快照逆序恢复。"; font-size: 12px; color: AppTheme.text-muted; wrap: word-wrap; }
+                        Text { text: "执行路径：pkexec /usr/libexec/kylin-cleaner-helper <白名单动作> [参数] --execute（polkit 授权，写入 /var/log/kylin-cleaner/audit.log）。点击功能按钮即真实执行，回滚按 manifest 与状态快照逆序恢复。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -1083,7 +1145,7 @@ export component AppWindow inherits Window {
                     drop-shadow-offset-y: 8px;
                     VerticalLayout { padding: 18px; spacing: 10px;
                         HorizontalLayout { spacing: 10px; vertical-stretch: 0;
-                            Text { text: root.picker-title; font-size: 18px; font-weight: 700; color: AppTheme.text; horizontal-stretch: 1; }
+                            Text { text: root.picker-title; font-size: 20px; font-weight: 700; color: AppTheme.text; horizontal-stretch: 1; }
                             Button { text: "× 关闭"; min-width: 76px; clicked => { root.close-picker(); } }
                         }
                         HorizontalLayout { spacing: 8px; vertical-stretch: 0;
@@ -1092,11 +1154,11 @@ export component AppWindow inherits Window {
                                 clicked => { root.picker-go(q.path); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        LineEdit { placeholder-text: "也可直接输入绝对路径后回车跳转"; font-size: 13px;
+                        LineEdit { placeholder-text: "也可直接输入绝对路径后回车跳转"; font-size: 15px;
                             accepted => { root.picker-go(self.text); } }
                         HorizontalLayout { spacing: 8px; vertical-stretch: 0;
-                            Text { text: "当前：" + root.picker-current; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
-                            Text { text: root.picker-hint; font-size: 12px; color: AppTheme.text-muted; }
+                            Text { text: "当前：" + root.picker-current; font-size: 14px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: root.picker-hint; font-size: 14px; color: AppTheme.text-muted; }
                         }
                         Rectangle {
                             vertical-stretch: 1;
@@ -1114,10 +1176,10 @@ export component AppWindow inherits Window {
                                             width: 100%; height: 34px;
                                             background: AppTheme.panel; border-radius: 5px;
                                             HorizontalLayout { padding: 7px; spacing: 10px;
-                                                Text { text: r.is-dir ? "▣" : "·"; font-size: 13px; width: 22px; color: r.is-dir ? AppTheme.accent : AppTheme.text-muted; }
-                                                Text { text: r.name; font-size: 13px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
-                                                Text { text: r.size; font-size: 12px; color: AppTheme.text-muted; width: 88px; horizontal-alignment: right; }
-                                                Text { text: r.is-dir ? "›" : "选中"; font-size: 12px; width: 40px; horizontal-alignment: right;
+                                                Text { text: r.is-dir ? "▣" : "·"; font-size: 15px; width: 22px; color: r.is-dir ? AppTheme.accent : AppTheme.text-muted; }
+                                                Text { text: r.name; font-size: 15px; color: AppTheme.text; horizontal-stretch: 1; overflow: elide; }
+                                                Text { text: r.size; font-size: 14px; color: AppTheme.text-muted; width: 88px; horizontal-alignment: right; }
+                                                Text { text: r.is-dir ? "›" : "选中"; font-size: 14px; width: 40px; horizontal-alignment: right;
                                                     color: r.is-dir ? AppTheme.text-muted : AppTheme.accent; }
                                             }
                                         }
@@ -1126,7 +1188,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         HorizontalLayout { spacing: 10px; vertical-stretch: 0;
-                            Text { text: "点击文件夹进入，点击文件即选中；仅浏览目录，不做任何修改"; font-size: 12px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: "点击文件夹进入，点击文件即选中；仅浏览目录，不做任何修改"; font-size: 14px; color: AppTheme.text-muted; horizontal-stretch: 1; overflow: elide; }
                             Button { text: "取消"; min-width: 76px; clicked => { root.close-picker(); } }
                             Button { text: "选择当前目录"; min-width: 120px; clicked => { root.picker-choose-current(); } }
                         }
@@ -1160,8 +1222,8 @@ export component AppWindow inherits Window {
                         HorizontalLayout { alignment: center;
                             Spinner { indeterminate: true; width: 40px; height: 40px; }
                         }
-                        Text { text: root.busy-text; font-size: 16px; font-weight: 700; color: AppTheme.text; horizontal-alignment: center; }
-                        Text { text: root.busy-hint; font-size: 12px; color: AppTheme.text-muted; horizontal-alignment: center; }
+                        Text { text: root.busy-text; font-size: 18px; font-weight: 700; color: AppTheme.text; horizontal-alignment: center; }
+                        Text { text: root.busy-hint; font-size: 14px; color: AppTheme.text-muted; horizontal-alignment: center; }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -1192,10 +1254,10 @@ export component AppWindow inherits Window {
             VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                 Text {
                     text: root.toast-level == 0 ? "✓ 操作完成" : root.toast-level == 1 ? "⚠ 需要确认" : "⚠ 请注意";
-                    font-size: 14px; font-weight: 700;
+                    font-size: 16px; font-weight: 700;
                     color: root.toast-level == 0 ? AppTheme.low : root.toast-level == 1 ? AppTheme.medium : AppTheme.high;
                 }
-                Text { text: root.toast-text; font-size: 12px; color: AppTheme.text; overflow: elide; }
+                Text { text: root.toast-text; font-size: 14px; color: AppTheme.text; overflow: elide; }
             }
             Button { text: "×"; min-width: 32px; clicked => { root.close-toast(); } }
         }
