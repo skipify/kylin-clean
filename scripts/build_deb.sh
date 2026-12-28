@@ -22,7 +22,11 @@ echo "[3/5] 组装 deb 目录 ($ARCH)..."
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/libexec" \
          "$STAGE/usr/share/applications" "$STAGE/usr/share/polkit-1/actions" \
-         "$STAGE/usr/share/icons/hicolor/64x64/apps" "$STAGE/usr/share/pixmaps" \
+         "$STAGE/usr/share/icons/hicolor/64x64/apps" \
+         "$STAGE/usr/share/icons/hicolor/128x128/apps" \
+         "$STAGE/usr/share/icons/hicolor/256x256/apps" \
+         "$STAGE/usr/share/icons/hicolor/512x512/apps" \
+         "$STAGE/usr/share/pixmaps" \
          "$STAGE/usr/share/doc/kylin-cleaner"
 
 sed "s/^Architecture: .*/Architecture: $ARCH/" "$ROOT/packaging/DEBIAN/control" > "$STAGE/DEBIAN/control"
@@ -30,8 +34,11 @@ install -m 0755 "$ROOT/target/release/kylin-cleaner" "$STAGE/usr/bin/kylin-clean
 install -m 0755 "$ROOT/target/release/kylin-cleaner-cli" "$STAGE/usr/bin/kylin-cleaner-cli"
 install -m 0755 "$ROOT/target/release/kylin-cleaner-helper" "$STAGE/usr/libexec/kylin-cleaner-helper"
 install -m 0644 "$ROOT/packaging/kylin-cleaner.desktop" "$STAGE/usr/share/applications/kylin-cleaner.desktop"
-install -m 0644 "$ROOT/packaging/icons/kylin-cleaner.png" "$STAGE/usr/share/icons/hicolor/64x64/apps/kylin-cleaner.png"
-install -m 0644 "$ROOT/packaging/icons/kylin-cleaner.png" "$STAGE/usr/share/pixmaps/kylin-cleaner.png"
+for s in 64 128 256 512; do
+  install -m 0644 "$ROOT/packaging/icons/kylin-cleaner-$s.png" \
+    "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps/kylin-cleaner.png"
+done
+install -m 0644 "$ROOT/packaging/icons/kylin-cleaner-64.png" "$STAGE/usr/share/pixmaps/kylin-cleaner.png"
 install -m 0644 "$ROOT/packaging/org.kylin.cleaner.policy" "$STAGE/usr/share/polkit-1/actions/org.kylin.cleaner.policy"
 cat > "$STAGE/usr/share/doc/kylin-cleaner/README" <<'EOF'
 KylinCleaner 0.1.0

@@ -1,0 +1,72 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- 主体底色：蓝色渐变（贴合麒麟系统蓝） -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3D6BFF"/>
+      <stop offset="1" stop-color="#1E3FD8"/>
+    </linearGradient>
+    <!-- 顶部高光 -->
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 扫帚柄木色渐变 -->
+    <linearGradient id="handle" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD08A"/>
+      <stop offset="1" stop-color="#E89A4B"/>
+    </linearGradient>
+    <!-- 扫帚刷毛渐变 -->
+    <linearGradient id="bristles" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE9B8"/>
+      <stop offset="1" stop-color="#F5B94E"/>
+    </linearGradient>
+    <!-- 绿叶渐变 -->
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7BE0A2"/>
+      <stop offset="1" stop-color="#2FBE6E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 圆角方块底 -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <!-- 顶部玻璃高光 -->
+  <path d="M16 128 a112 112 0 0 1 112-112 h256 a112 112 0 0 1 112 112 v40
+           a440 440 0 0 0 -480 0 z" fill="url(#gloss)"/>
+
+  <!-- ===== 扫帚（45° 斜置，柄右上→刷毛左下） ===== -->
+  <g transform="rotate(45 256 256)">
+    <!-- 柄：圆角长条 -->
+    <rect x="240" y="96" width="32" height="208" rx="16" fill="url(#handle)"/>
+    <!-- 束口箍 -->
+    <rect x="228" y="296" width="56" height="26" rx="10" fill="#D97F35"/>
+    <!-- 刷毛扇形 -->
+    <path d="M232 322 L280 322
+             C 292 358 300 390 306 424
+             C 280 438 232 438 206 424
+             C 212 390 220 358 232 322 z"
+          fill="url(#bristles)"/>
+    <!-- 刷毛分缕线 -->
+    <g stroke="#D99B3E" stroke-width="5" stroke-linecap="round" opacity="0.75">
+      <line x1="242" y1="330" x2="228" y2="424"/>
+      <line x1="256" y1="330" x2="256" y2="430"/>
+      <line x1="270" y1="330" x2="284" y2="424"/>
+    </g>
+  </g>
+
+  <!-- 扫起的火花/灰尘点（刷毛前方） -->
+  <circle cx="118" cy="366" r="9"  fill="#ffffff" opacity="0.85"/>
+  <circle cx="96"  cy="400" r="6"  fill="#ffffff" opacity="0.65"/>
+  <circle cx="146" cy="408" r="5"  fill="#ffffff" opacity="0.55"/>
+
+  <!-- ===== 四角闪光星 ===== -->
+  <path d="M400 96 l9 24 24 9 -24 9 -9 24 -9-24 -24-9 24-9 z" fill="#ffffff" opacity="0.95"/>
+  <path d="M116 130 l6 16 16 6 -16 6 -6 16 -6-16 -16-6 16-6 z" fill="#ffffff" opacity="0.8"/>
+  <path d="M420 356 l6 16 16 6 -16 6 -6 16 -6-16 -16-6 16-6 z" fill="#ffffff" opacity="0.7"/>
+
+  <!-- ===== 绿叶（清新感，右上角） ===== -->
+  <g transform="rotate(24 408 236)">
+    <path d="M408 200 C 440 214 448 250 424 272 C 396 264 388 226 408 200 z" fill="url(#leaf)"/>
+    <path d="M410 208 C 418 228 424 246 422 264" stroke="#1E9E56" stroke-width="4"
+          fill="none" stroke-linecap="round" opacity="0.7"/>
+  </g>
+</svg>

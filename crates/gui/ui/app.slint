@@ -293,6 +293,9 @@ export component AppWindow inherits Window {
     width: 1440px;
     height: 900px;
     title: "KylinCleaner · 麒麟 / UOS 系统清理与优化";
+    // 窗口图标：任务栏 / Alt+Tab 中显示（与 deb 安装的 hicolor 图标同源）。
+    // no-frame 下无标题栏，但 Wayland/X11 合成器仍会在任务栏读取该图标。
+    icon: @image-url("assets/kylin-cleaner.svg");
     // 去掉系统标题栏：应用内 Header 即唯一「头」（含拖拽移动 / 最小化 / 关闭），
     // 避免系统标题栏与应用 Header 重复显示应用名；关闭仍走托盘常驻逻辑。
     no-frame: true;

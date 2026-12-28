@@ -158,12 +158,17 @@ impl Tray for CleanerTray {
     }
 }
 
-/// 绘制圆角蓝底 + 白色对勾的 ARGB32 图标（网络字节序 A,R,G,B）。
+/// 绘制圆角蓝底 + 白色扫帚的 ARGB32 图标（网络字节序 A,R,G,B），
+/// 与 deb 安装的 hicolor 扫帚图标同源（45° 斜置扫帚简化为逐像素几何判定）。
 fn tray_icon(size: i32) -> Icon {
     let s = size as f32;
     let radius = s * 0.22;
-    let stroke = s * 0.055;
     let mut data = Vec::with_capacity((size * size * 4) as usize);
+    // 扫帚主轴方向：45°，沿 (-1, +1)（右上柄 → 左下刷毛）。
+    // 把像素坐标旋转到扫帚局部坐标系：u = (x+y)/√2 沿主轴，v = (y-x)/√2 垂直主轴。
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    // 主轴区间（相对 s）：柄 0.22..0.52（宽 0.09），束口 0.52..0.60（宽 0.16），
+    // 刷毛 0.60..0.88（扇形展开到 0.34 宽）
     for py in 0..size {
         for px in 0..size {
             let x = px as f32 + 0.5;
@@ -175,31 +180,42 @@ fn tray_icon(size: i32) -> Icon {
                 data.extend_from_slice(&[0, 0, 0, 0]);
                 continue;
             }
-            let tick = seg_dist(x, y, s * 0.24, s * 0.52, s * 0.43, s * 0.70) < stroke
-                || seg_dist(x, y, s * 0.43, s * 0.70, s * 0.77, s * 0.30) < stroke;
             let t = y / s;
-            if tick {
-                data.extend_from_slice(&[255, 255, 255, 255]);
+            let u = (x + y) * k / s; // 沿主轴：0 右上角 → √2 左下角
+            let v = (y - x) * k / s; // 垂直主轴偏移（带符号）
+            let av = v.abs();
+            // 刷毛分缕线（两条 45° 细缝，让小尺寸下也有扫帚感）
+            let groove = (v - v.clamp(-0.05, 0.05)).abs() < 0.012 && u > 0.62 && u < 0.86;
+            let broom = if (0.22..0.52).contains(&u) {
+                av < 0.045 // 柄
+            } else if (0.52..0.60).contains(&u) {
+                av < 0.080 // 束口箍
+            } else if (0.60..0.88).contains(&u) {
+                let half = 0.080 + (u - 0.60) / 0.28 * 0.090; // 线性展开
+                av < half && !groove
             } else {
-                // 从 #2563eb 到 #4f9cf9 的轻微纵向渐变
-                let r = (37.0 + (79.0 - 37.0) * t) as u8;
-                let g = (99.0 + (156.0 - 99.0) * t) as u8;
-                let b = (235.0 + (249.0 - 235.0) * t) as u8;
-                data.extend_from_slice(&[255, r, g, b]);
-            }
+                false
+            };
+            let (r, g, b, a) = if broom {
+                // 柄暖木色 #E8A85C，刷毛浅色 #FFE9B8 → 底部 #F5B94E
+                if u < 0.52 {
+                    (232, 168, 92, 255)
+                } else {
+                    let t2 = ((u - 0.60) / 0.28).clamp(0.0, 1.0);
+                    let rr = (255.0 + (245.0 - 255.0) * t2) as u8;
+                    let gg = (233.0 + (185.0 - 233.0) * t2) as u8;
+                    let bb = (184.0 + (78.0 - 184.0) * t2) as u8;
+                    (rr, gg, bb, 255)
+                }
+            } else {
+                // 底：#2563eb → #4f9cf9 纵向渐变
+                let rr = (37.0 + (79.0 - 37.0) * t) as u8;
+                let gg = (99.0 + (156.0 - 99.0) * t) as u8;
+                let bb = (235.0 + (249.0 - 235.0) * t) as u8;
+                (rr, gg, bb, 255)
+            };
+            data.extend_from_slice(&[a, r, g, b]);
         }
     }
     Icon { width: size, height: size, data }
-}
-
-fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let dx = bx - ax;
-    let dy = by - ay;
-    let len2 = dx * dx + dy * dy;
-    if len2 == 0.0 {
-        return ((px - ax).powi(2) + (py - ay).powi(2)).sqrt();
-    }
-    let t = ((px - ax) * dx + (py - ay) * dy) / len2;
-    let t = t.clamp(0.0, 1.0);
-    ((px - (ax + t * dx)).powi(2) + (py - (ay + t * dy)).powi(2)).sqrt()
 }

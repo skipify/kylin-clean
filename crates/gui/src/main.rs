@@ -29,6 +29,30 @@ static WAYLAND_BACKEND: AtomicBool = AtomicBool::new(false);
 /// 标记窗口已被关闭或隐藏（Wayland 下即已销毁），唤醒时改走窗口重建。
 static WINDOW_SUSPENDED: AtomicBool = AtomicBool::new(false);
 
+/// 窗口隐藏（托盘常驻）时的静默处理：
+///
+/// - X11 后端：Slint 的 hide() 只 set_visible(false)，GL 上下文与 winit 窗口都保留，
+///   若隐藏瞬间仍有活动动画（如 busy Spinner 未被掐断），事件循环会持续 request_redraw
+///   空转烧 CPU。这里主动关 busy、并把窗口 minimize 标记给 winit（配合
+///   `has_active_animations() && !is_minimized_on_screen()` 的重绘门条件）。
+/// - Wayland 后端：hide() 内部已 suspend()——销毁 GL 上下文与 winit 窗口，天然静默，
+///   本函数只负责关 busy 动画源。
+///
+/// 唤醒（Show/Toggle）时对 X11 调 request_redraw 恢复渲染（dispatch_command 已有）。
+fn suspend_quietly(ui: &AppWindow) {
+    // busy Loading 遮罩里的 Spinner 是 indeterminate 动画：隐藏瞬间若 busy 仍为 true，
+    // X11 下会驱动 60fps 空转重绘。托盘常驻时不可能有正在进行的操作反馈可见，直接关掉。
+    if ui.get_busy() {
+        ui.set_busy(false);
+    }
+    // 关闭可能未消散的 Toast（无动画，但保持状态干净）
+    ui.set_toast_open(false);
+    // X11：把窗口标记为最小化语义（不可见于屏幕），winit 适配器的重绘门会跳过它
+    if !WAYLAND_BACKEND.load(Ordering::Relaxed) {
+        ui.window().set_minimized(true);
+    }
+}
+
 /// Wayland 后端下窗口销毁后无法由 show() 重建，重新执行一次自身以创建窗口。
 /// 先主动释放 flock 并清理 socket，保证新进程能成为主实例。
 fn restart_gui() {
@@ -375,6 +399,10 @@ fn dispatch_command(ui: &AppWindow, cmd: ipc::Command) {
         return;
     }
     WINDOW_SUSPENDED.store(false, Ordering::Relaxed);
+    // X11 下 suspend_quietly 曾把窗口标记为最小化以停掉重绘门；唤醒时恢复。
+    if !WAYLAND_BACKEND.load(Ordering::Relaxed) {
+        ui.window().set_minimized(false);
+    }
     match cmd {
         Show => {
             let _ = ui.show();
@@ -383,6 +411,8 @@ fn dispatch_command(ui: &AppWindow, cmd: ipc::Command) {
         }
         Toggle => {
             if ui.window().is_visible() {
+                WINDOW_SUSPENDED.store(true, Ordering::Relaxed);
+                suspend_quietly(ui);
                 let _ = ui.hide();
             } else {
                 let _ = ui.show();
@@ -391,9 +421,8 @@ fn dispatch_command(ui: &AppWindow, cmd: ipc::Command) {
             }
         }
         Hide => {
-            if WAYLAND_BACKEND.load(Ordering::Relaxed) {
-                WINDOW_SUSPENDED.store(true, Ordering::Relaxed);
-            }
+            WINDOW_SUSPENDED.store(true, Ordering::Relaxed);
+            suspend_quietly(ui);
             let _ = ui.hide();
         }
         Scan => {
@@ -1017,6 +1046,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.window().on_close_requested(move || {
         if ready.load(std::sync::atomic::Ordering::Relaxed) {
             WINDOW_SUSPENDED.store(true, Ordering::Relaxed);
+            if let Some(ui) = w.upgrade() {
+                suspend_quietly(&ui);
+            }
             // 关闭窗口 = 自动最小化到任务栏托盘：再自愈一次 UKUI 面板显示列表，
             // 避免启动后面板把本应用重新写回 hideApp 导致托盘图标不可见。
             tray::ensure_tray_visible();
@@ -1040,6 +1072,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let hide = ready.load(std::sync::atomic::Ordering::Relaxed);
         if hide {
             WINDOW_SUSPENDED.store(true, Ordering::Relaxed);
+            if let Some(ui) = w.upgrade() {
+                suspend_quietly(&ui);
+            }
             tray::ensure_tray_visible();
             if let Some(ui) = w.upgrade() {
                 ui.set_status_message(s(
@@ -1058,6 +1093,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var("KYLIN_CLEANER_EXEC").ok().as_deref() == Some("cache") {
         ui.invoke_clean_cache_plan();
     }
+
+    // Wayland 下 winit 的 set_window_icon 是空实现（winit-0.30.13 wayland/window/mod.rs:433），
+    // 任务栏/合成器无法用窗口像素图标，只能靠 app_id 匹配 desktop 文件取 hicolor 图标。
+    // 必须在 ui.show() 之前设置（Slint 文档要求），与 desktop 文件名 kylin-cleaner 一致。
+    let _ = slint::set_xdg_app_id("kylin-cleaner");
 
     // 常驻关键：默认 run() 会在最后一个窗口关闭后结束事件循环；
     // run_event_loop_until_quit() 关闭 quit-on-last-window-closed，窗口隐藏后仍可被托盘唤回。
