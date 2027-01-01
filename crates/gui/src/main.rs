@@ -486,6 +486,78 @@ fn main() -> Result<(), slint::PlatformError> {
         spawn_refresh(w.clone());
     });
 
+    // ===== 一键优化：把体检快照中所有低风险动作聚合为一次批量执行 =====
+    // 范围（全部低风险、可逆或仅影响干净缓存）：
+    //   ① 释放可回收缓存（级别 1：仅 PageCache，先 sync，不影响应用数据）
+    //   ② 低风险垃圾目录移入回收站/备份快照（复用缓存清理的过滤与去重链路）
+    //   ③ 可逆禁用启用的非保护自启项（用户级 Hidden=true 覆盖，删除即恢复）
+    // 需确认/高风险项（僵尸处置、服务停止、软件卸载）一律不自动执行。
+    // 无任何可执行项时给出明确提示而不是空跑一次授权。
+    let w = weak.clone();
+    ui.on_one_click_optimize(move || {
+        let Some(ui) = w.upgrade() else { return; };
+        // 上一次体检快照尚未回填时先引导体检，避免拿着空数据做优化
+        if ui.get_advice_items().row_count() == 0 {
+            show_toast(&ui, "请先点击「一键体检」扫描系统状态，再执行一键优化", 1);
+            return;
+        }
+        let mut items: Vec<BatchItem> = Vec::new();
+        let mut steps: Vec<String> = Vec::new();
+
+        // ① 内存释放：可回收缓存 > 64MiB 才值得执行（与体检建议同阈值）
+        if ui.get_mem_cache_pct() > 0.0 {
+            items.push(BatchItem::Helper("drop-caches", vec!["1".into()]));
+            steps.push("释放可回收缓存".into());
+        }
+
+        // ② 低风险垃圾清理：直接复用体检回填的缓存候选（已含风险过滤与父目录去重）
+        let raw = cache_item_rows(&ui);
+        if !raw.is_empty() {
+            let (cache_items, root_paths) = plan_cache_cleanup(raw);
+            let n_user = cache_items.len() - usize::from(!root_paths.is_empty());
+            let n_total = cache_items.len();
+            if !cache_items.is_empty() {
+                items.extend(cache_items);
+                steps.push(format!("清理 {} 项低风险垃圾（{} 用户级回收站 + {} 系统路径）",
+                    n_total, n_user, root_paths.len()));
+            }
+        }
+
+        // ③ 可逆禁用自启：仅启用的非保护项，用户级覆盖无需 root
+        let rows = ui.get_autostart_rows();
+        let autostart_targets: Vec<String> = (0..rows.row_count())
+            .filter_map(|i| rows.row_data(i))
+            .filter(|r| r.enabled && !r.protected)
+            .map(|r| r.name.to_string())
+            .collect();
+        if !autostart_targets.is_empty() {
+            steps.push(format!("可逆禁用 {} 个自启项", autostart_targets.len()));
+        }
+
+        let autostart_count = autostart_targets.len();
+        // 组装批量项：缓存清理项 + 逐个自启禁用（User 动作，无需 root，失败不影响其它项）
+        for name in &autostart_targets {
+            items.push(BatchItem::User(UserAction::AutostartToggle {
+                name: name.clone(), enable: false,
+            }));
+        }
+        let spec = spec("一键优化", "自动执行全部低风险优化",
+            "聚合三步：① sync 后释放干净的可回收缓存（级别 1）；② 低风险垃圾移入 XDG 回收站/系统备份快照（可还原）；③ 非保护自启项写用户级 Hidden=true 覆盖（删除覆盖即恢复）。需确认与高风险项一律不自动执行，全程登记回滚中心",
+            0,
+            format!("pkexec drop-caches 1 + 批量 trash-paths + {} 个 autostart Hidden=true 覆盖", autostart_count),
+            ExecKind::Batch(items));
+        if steps.is_empty() {
+            show_toast(&ui, "当前系统状态良好，没有可自动执行的优化项", 0);
+            oplog::record(&ui, "一键优化", "自动执行全部低风险优化", "已完成", 0, 0, "",
+                "体检快照中没有可自动执行的低风险项，未做任何变更");
+            return;
+        }
+        oplog::record(&ui, "一键优化", "开始聚合优化", "执行中", 1, 0,
+            &format!("{} 项操作", steps.len()), &steps.join("；"));
+        show_toast(&ui, format!("开始一键优化：{}", steps.join("、")), 0);
+        executor::run(&ui, spec);
+    });
+
     // 亮/暗切换统一走 Slint 的 set-theme 回调（自定义色板 + std-widgets Palette 同步）。
     // KYLIN_CLEANER_DARK=1 可强制以暗色启动，便于跟随 UKUI/DDE 暗色主题或自动化截图核验。
     if std::env::var("KYLIN_CLEANER_DARK").map(|v| v == "1").unwrap_or(false) {

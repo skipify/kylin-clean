@@ -395,6 +395,8 @@ export component AppWindow inherits Window {
     // ===== 回调（Rust 侧绑定） =====
     callback refresh();
     callback run-check();
+    // 一键优化：聚合当前体检快照中所有低风险动作（释放缓存 / 低风险垃圾 / 可逆禁用自启）
+    callback one-click-optimize();
     callback select-page(string);
     callback close-requested();     // 无边框 Header 的 ✕：走关闭→托盘常驻逻辑
     callback execute-advice(int);   // 总览建议行：点击即执行
@@ -550,6 +552,18 @@ export component AppWindow inherits Window {
                         // ---------- 总览 ----------
                         if root.active-page == "overview" : VerticalLayout {
                             spacing: 14px;
+                            // 一键优化横幅：聚合全部低风险动作一次执行，醒目主操作入口
+                            Card {
+                                background: AppTheme.accent-soft;
+                                border-color: AppTheme.accent;
+                                HorizontalLayout { spacing: 12px; cross-axis-alignment: center;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 2px;
+                                        Text { text: "⚡ 一键优化"; font-size: 18px; font-weight: 700; color: AppTheme.text; }
+                                        Text { text: "自动执行全部低风险优化：释放可回收缓存、清理低风险垃圾（移入回收站可还原）、可逆禁用非必要自启。高风险项不会自动执行。"; font-size: 14px; color: AppTheme.text-muted; wrap: word-wrap; }
+                                    }
+                                    Button { text: "一键优化"; min-width: 120px; clicked => { root.one-click-optimize(); } }
+                                }
+                            }
                             HorizontalLayout { spacing: 14px;
                                 StatCard { title: "内存可回收"; value: root.mem-reclaim; sub: "应用占用 " + root.mem-used + " / " + root.mem-total; accent: AppTheme.accent; horizontal-stretch: 1; }
                                 StatCard { title: "可清理缓存"; value: root.cache-total; sub: "默认回收站可还原"; accent: AppTheme.low; horizontal-stretch: 1; }
